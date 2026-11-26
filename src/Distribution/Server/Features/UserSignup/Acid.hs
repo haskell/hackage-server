@@ -76,10 +76,13 @@ addSignupResetInfo nonce info = do
               return True
       else return False
 
-deleteSignupResetInfo :: Nonce -> Update SignupResetTable ()
+-- | Delete a nonce, returning what it held if it was there.
+deleteSignupResetInfo :: Nonce -> Update SignupResetTable (Maybe SignupResetInfo)
 deleteSignupResetInfo nonce = do
     SignupResetTable tbl <- get
-    put $! SignupResetTable (Map.delete nonce tbl)
+    let (old, tbl') = Map.alterF (\info -> (info, Nothing)) nonce tbl
+    put $! SignupResetTable tbl'
+    return old
 
 deleteAllExpired :: UTCTime -> Update SignupResetTable ()
 deleteAllExpired expireTime =
@@ -194,7 +197,7 @@ instance SafeCopy DeleteSignupResetInfo where
   errorTypeName _
     = "Data.SafeCopy.SafeCopy.SafeCopy DeleteSignupResetInfo"
 instance Method DeleteSignupResetInfo where
-  type MethodResult DeleteSignupResetInfo = ()
+  type MethodResult DeleteSignupResetInfo = Maybe SignupResetInfo
   type MethodState DeleteSignupResetInfo = SignupResetTable
   methodTag = movedMethodTag "Distribution.Server.Features.UserSignup"
 instance UpdateEvent DeleteSignupResetInfo
