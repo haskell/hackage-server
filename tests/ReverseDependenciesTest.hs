@@ -23,8 +23,7 @@ import           Network.URI (parseURI)
 import           System.Random (mkStdGen)
 
 import Distribution.Package (PackageIdentifier(..), mkPackageName, packageId, packageName)
-import Distribution.Server.Features.PreferredVersions.State (PreferredInfo(..))
-import Distribution.Server.Features.PreferredVersions.Types (VersionStatus(NormalVersion))
+import Distribution.Server.Features.PreferredVersions.Types (PreferredInfo(..), VersionStatus(NormalVersion))
 import Distribution.Server.Features.ReverseDependencies (ReverseFeature(..), ReverseCount(..), reverseFeature)
 import Distribution.Server.Features.ReverseDependencies.State (ReverseIndex(..), addPackage, constructReverseIndex, emptyReverseIndex, getDependenciesFlat, getDependencies, getDependenciesFlatRaw, getDependenciesRaw)
 import Distribution.Server.Features.Tags (Tag(..))
@@ -218,7 +217,7 @@ allTests = testGroup "ReverseDependenciesTest"
   , testCase "revDisplayInfo" $ do
       ReverseFeature{revDisplayInfo} <- mkRevFeat mtlBeelineLens
       res <- revDisplayInfo
-      assertEqual "beeline preferred is old" (PreferredInfo [] [] Nothing, [mkVersion [0]]) (res "beeline")
+      assertEqual "beeline preferred is old" (PreferredInfo [] [], [mkVersion [0]]) (res "beeline")
   , testCase "getUserNotificationsOnRelease sends notification" $ do
       let userSetIdForPackage arg | arg == mkPackageName "mtl" = Identity (UserIdSet.fromList [UserId 0])
                                   | otherwise = error "should only get user ids for mtl"

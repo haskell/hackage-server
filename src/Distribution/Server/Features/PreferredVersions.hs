@@ -22,7 +22,6 @@ import Distribution.Server.Framework
 import qualified Distribution.Server.Features.PreferredVersions.Acid as Acid
 import Distribution.Server.Features.PreferredVersions.Acid (preferredStateComponent)
 import qualified Distribution.Server.Features.PreferredVersions.Store as Store
-import Distribution.Server.Features.PreferredVersions.State
 import Distribution.Server.Features.PreferredVersions.Types
 
 import Distribution.Server.Features.Core
@@ -454,7 +453,7 @@ getVersionStatus info version
     | otherwise = NormalVersion
 
 classifyVersions :: PreferredInfo -> [Version] -> [(Version, VersionStatus)]
-classifyVersions (PreferredInfo [] [] _) = map (flip (,) NormalVersion)
+classifyVersions (PreferredInfo [] []) = map (flip (,) NormalVersion)
 classifyVersions info = map ((,) `ap` getVersionStatus info)
 
 maybeBestVersion :: PreferredInfo -> [Version] -> Set Version -> Maybe (Version, Maybe VersionStatus)
