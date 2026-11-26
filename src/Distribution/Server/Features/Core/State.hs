@@ -13,6 +13,7 @@ module Distribution.Server.Features.Core.State (
   , AddOtherIndexEntry(..)
   , AddPackage3(..)
   , AddPackageRevision2(..)
+  , AddPackageRevisionIfLatest(..)
   , AddPackageTarball(..)
   , DeletePackage(..)
   , GetPackagesState(..)
@@ -348,6 +349,21 @@ instance Migrate PackagesState where
 
 deriveSafeCopy 2 'extension ''PackagesState
 
+-- | Like 'addPackageRevision2' for an existing package version, but only if
+-- it has exactly the given number of revisions, the ones the caller checked
+-- the new revision against. Returns the old and new package info if it added
+-- the revision.
+addPackageRevisionIfLatest :: PackageId -> Int -> CabalFileText -> UploadInfo -> UserName
+                           -> Update PackagesState (Maybe (PkgInfo, PkgInfo))
+addPackageRevisionIfLatest pkgid expectedRevisions cabalfile uploadinfo username = do
+    PackagesState pkgindex _ <- State.get
+    case PackageIndex.lookupPackageId pkgindex pkgid of
+      Just pkginfo
+        | Vec.length (pkgMetadataRevisions pkginfo) == expectedRevisions -> do
+            (_, pkginfo') <- addPackageRevision2 pkgid cabalfile uploadinfo username
+            return (Just (pkginfo, pkginfo'))
+      _ -> return Nothing
+
 makeAcidic ''PackagesState
   [ 'getPackagesState
   , 'replacePackagesState
@@ -357,6 +373,7 @@ makeAcidic ''PackagesState
   , 'deletePackage
   , 'addPackageRevision
   , 'addPackageRevision2
+  , 'addPackageRevisionIfLatest
   , 'addPackageTarball
   , 'setPackageUploader
   , 'setPackageUploadTime
