@@ -94,3 +94,33 @@ data Notification
 data NotifyMaintainerUpdateType = MaintainerAdded | MaintainerRemoved
   deriving (Show)
 
+-- | Per-user notification preferences.
+data NotifyPref = NotifyPref
+                  {
+                    notifyOptOut :: Bool,
+                    notifyRevisionRange :: NotifyRevisionRange,
+                    notifyUpload :: Bool,
+                    notifyMaintainerGroup :: Bool,
+                    notifyDocBuilderReport :: Bool,
+                    notifyPendingTags :: Bool,
+                    notifyDependencyForMaintained :: Bool,
+                    notifyDependencyTriggerBounds :: NotifyTriggerBounds
+                  }
+                  deriving (Eq, Read, Show)
+
+defaultNotifyPrefs :: NotifyPref
+defaultNotifyPrefs = NotifyPref {
+                       notifyOptOut = True, -- TODO when we're comfortable with this we can change to False.
+                       notifyRevisionRange = NotifyAllVersions,
+                       notifyUpload = True,
+                       notifyMaintainerGroup = True,
+                       notifyDocBuilderReport = True,
+                       notifyPendingTags = True,
+                       notifyDependencyForMaintained = True,
+                       notifyDependencyTriggerBounds = NewIncompatibility
+                     }
+
+instance MemSize NotifyPref    where memSize NotifyPref{..} = memSize8 notifyOptOut notifyRevisionRange notifyUpload notifyMaintainerGroup
+                                                                       notifyDocBuilderReport notifyPendingTags notifyDependencyForMaintained
+                                                                       notifyDependencyTriggerBounds
+

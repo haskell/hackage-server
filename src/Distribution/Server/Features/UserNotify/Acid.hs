@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Wno-orphans #-}
 {-# LANGUAGE DeriveDataTypeable, GeneralizedNewtypeDeriving,
              TypeFamilies, TemplateHaskell,
              RankNTypes, NamedFieldPuns, RecordWildCards, BangPatterns,
@@ -22,6 +23,8 @@ import Data.Acid.Compat
 -------------------------
 -- Types of stored data
 --
+
+-- | The previous version of 'NotifyPref', kept to migrate old state.
 data NotifyPref_v0 = NotifyPref_v0
                   {
                     v0notifyOptOut :: Bool,
@@ -32,43 +35,11 @@ data NotifyPref_v0 = NotifyPref_v0
                     v0notifyPendingTags :: Bool
                   }
                   deriving (Eq, Read, Show)
-data NotifyPref = NotifyPref
-                  {
-                    notifyOptOut :: Bool,
-                    notifyRevisionRange :: NotifyRevisionRange,
-                    notifyUpload :: Bool,
-                    notifyMaintainerGroup :: Bool,
-                    notifyDocBuilderReport :: Bool,
-                    notifyPendingTags :: Bool,
-                    notifyDependencyForMaintained :: Bool,
-                    notifyDependencyTriggerBounds :: NotifyTriggerBounds
-                  }
-                  deriving (Eq, Read, Show)
-
-defaultNotifyPrefs :: NotifyPref
-defaultNotifyPrefs = NotifyPref {
-                       notifyOptOut = True, -- TODO when we're comfortable with this we can change to False.
-                       notifyRevisionRange = NotifyAllVersions,
-                       notifyUpload = True,
-                       notifyMaintainerGroup = True,
-                       notifyDocBuilderReport = True,
-                       notifyPendingTags = True,
-                       notifyDependencyForMaintained = True,
-                       notifyDependencyTriggerBounds = NewIncompatibility
-                     }
 
 instance MemSize NotifyPref_v0 where memSize _ = memSize ((True,True,True),(True,True, True))
-instance MemSize NotifyPref    where memSize NotifyPref{..} = memSize8 notifyOptOut notifyRevisionRange notifyUpload notifyMaintainerGroup
-                                                                       notifyDocBuilderReport notifyPendingTags notifyDependencyForMaintained
-                                                                       notifyDependencyTriggerBounds
 
-data NotifyData = NotifyData {unNotifyData :: (Map.Map UserId NotifyPref, UTCTime)} deriving (Eq, Show)
-
-instance MemSize NotifyData where memSize (NotifyData x) = memSize x
-
-emptyNotifyData :: IO NotifyData
-emptyNotifyData = getCurrentTime >>= \x-> return (NotifyData (Map.empty, x))
-
+-- The SafeCopy instances of 'NotifyPref' are orphans: its serialisation
+-- format is part of the acid-state backend, not of the type.
 $(deriveSafeCopy 0 'base ''NotifyPref_v0)
 
 instance Migrate NotifyPref where
@@ -83,6 +54,14 @@ instance Migrate NotifyPref where
       NewIncompatibility
 
 $(deriveSafeCopy 1 'extension ''NotifyPref)
+
+data NotifyData = NotifyData {unNotifyData :: (Map.Map UserId NotifyPref, UTCTime)} deriving (Eq, Show)
+
+instance MemSize NotifyData where memSize (NotifyData x) = memSize x
+
+emptyNotifyData :: IO NotifyData
+emptyNotifyData = getCurrentTime >>= \x-> return (NotifyData (Map.empty, x))
+
 $(deriveSafeCopy 0 'base ''NotifyData)
 
 ------------------------------
