@@ -4,6 +4,7 @@ module Distribution.Server.Features.PreferredVersions.State where
 
 import Distribution.Server.Framework.Instances ()
 import Distribution.Server.Framework.MemSize
+import Distribution.Server.Features.PreferredVersions.Types (PreferredInfo(PreferredInfo))
 
 import Distribution.Package
 import Distribution.Version
@@ -17,18 +18,20 @@ import qualified Data.Map.Strict as Map
 import Data.SafeCopy (Migrate(..), base, extension, deriveSafeCopy)
 
 data PreferredVersions = PreferredVersions {
-    preferredMap  :: Map PackageName PreferredInfo,
+    preferredMap  :: Map PackageName StoredPreferredInfo,
     deprecatedMap :: Map PackageName [PackageName],
     migratedEphemeralPrefs :: Bool
 } deriving (Show, Eq)
 
 
+-- | How acid-state stores a package's 'PreferredInfo'.
+--
 -- NOTE: preferred versions no longer exist; this structure is actually only
 -- used to keep around 'deprecatedVersions'.
 --
 -- The unused fields are kept around so as to not change the
 -- automatically-derived serialization format.
-data PreferredInfo = PreferredInfo {
+data StoredPreferredInfo = StoredPreferredInfo {
     unused_preferredRanges :: [VersionRange],
     deprecatedVersions :: [Version],
     -- | Use 'sumRange' instead.
@@ -42,23 +45,18 @@ data PreferredInfo = PreferredInfo {
       unused_sumRange
       "This field is completely unused, but is kept around to not change the automatically derived serialization format." #-}
 
-emptyPreferredInfo :: PreferredInfo
-emptyPreferredInfo = PreferredInfo [] [] Nothing
+emptyStoredPreferredInfo :: StoredPreferredInfo
+emptyStoredPreferredInfo = StoredPreferredInfo [] [] Nothing
 
-
-sumRange :: PreferredInfo -> Maybe VersionRange
-sumRange (PreferredInfo ranges depr _) =
-    let range = simplifyVersionRange $ foldr intersectVersionRanges anyVersion (map notThisVersion depr ++ ranges)
-    in if isAnyVersion range || isNoVersion range
-        then Nothing
-        else Just range
+fromStoredPreferredInfo :: StoredPreferredInfo -> PreferredInfo
+fromStoredPreferredInfo (StoredPreferredInfo ranges depr _) = PreferredInfo ranges depr
 
 
 data PreferredVersions_v0
-   = PreferredVersions_v0 (Map PackageName PreferredInfo)
+   = PreferredVersions_v0 (Map PackageName StoredPreferredInfo)
                           (Map PackageName [PackageName])
 
-$(deriveSafeCopy 0 'base ''PreferredInfo)
+$(deriveSafeCopy 0 'base ''StoredPreferredInfo)
 $(deriveSafeCopy 0 'base ''PreferredVersions_v0)
 
 instance Migrate PreferredVersions where
@@ -76,8 +74,8 @@ $(deriveSafeCopy 1 'extension ''PreferredVersions)
 instance MemSize PreferredVersions where
     memSize (PreferredVersions a b c) = memSize3 a b c
 
-instance MemSize PreferredInfo where
-    memSize (PreferredInfo a b c) = memSize3 a b c
+instance MemSize StoredPreferredInfo where
+    memSize (StoredPreferredInfo a b c) = memSize3 a b c
 
 -- | Initial PreferredVersions
 --
@@ -97,9 +95,9 @@ initialPreferredVersions freshDB = PreferredVersions {
   }
 
 setPreferredInfo :: PackageName -> [VersionRange] -> [Version]
-                                  -> Update PreferredVersions PreferredInfo
+                                  -> Update PreferredVersions StoredPreferredInfo
 setPreferredInfo name ranges versions = do
-    let prefinfo =  PreferredInfo {
+    let prefinfo =  StoredPreferredInfo {
           unused_preferredRanges    = ranges,
           deprecatedVersions = versions,
           unused_sumRange    = Nothing
@@ -113,8 +111,8 @@ setPreferredInfo name ranges versions = do
            }
     return prefinfo
 
-getPreferredInfo :: PackageName -> Query PreferredVersions PreferredInfo
-getPreferredInfo name = asks $ Map.findWithDefault emptyPreferredInfo name . preferredMap
+getPreferredInfo :: PackageName -> Query PreferredVersions StoredPreferredInfo
+getPreferredInfo name = asks $ Map.findWithDefault emptyStoredPreferredInfo name . preferredMap
 
 setDeprecatedFor :: PackageName -> Maybe [PackageName] -> Update PreferredVersions ()
 setDeprecatedFor name forName = modify $ \p -> p { deprecatedMap = Map.alter (const forName) name $ deprecatedMap p }
@@ -146,16 +144,16 @@ setDeprecatedVersions :: PackageName -> [Version] -> Update PreferredVersions ()
 setDeprecatedVersions name versions =
     alterPreferredInfo name $ \p -> p { deprecatedVersions = versions }
 
-alterPreferredInfo :: PackageName -> (PreferredInfo -> PreferredInfo)
+alterPreferredInfo :: PackageName -> (StoredPreferredInfo -> StoredPreferredInfo)
                    -> Update PreferredVersions ()
 alterPreferredInfo name func =
     modify $ \p -> p {
-      preferredMap = Map.alter (res . func . fromMaybe emptyPreferredInfo)
+      preferredMap = Map.alter (res . func . fromMaybe emptyStoredPreferredInfo)
                                name (preferredMap p)
     }
-  where res (PreferredInfo [] [] _)       = Nothing -- ie delete
-        res (PreferredInfo ranges depr _) =
-          Just (PreferredInfo ranges depr Nothing)
+  where res (StoredPreferredInfo [] [] _)       = Nothing -- ie delete
+        res (StoredPreferredInfo ranges depr _) =
+          Just (StoredPreferredInfo ranges depr Nothing)
 
 
 makeAcidic ''PreferredVersions ['setPreferredInfo
