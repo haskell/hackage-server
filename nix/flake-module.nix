@@ -112,6 +112,16 @@
         # https://hackage.haskell.org/package/commonmark-extensions-0.2.8/changelog
         commonmark-extensions = hackageUntilNixpkgsHas "commonmark-extensions" "0.2.8"
           "sha256-GAx3kAny9uZ4kQ8XctYHeSIDe13bwF2J+bgnJCxyRpk=";
+        # HSEC-2026-0011: quadratic-time encoding of large coefficients
+        # https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0011.md
+        # HSEC-2026-0012: out-of-bounds read comparing extreme exponents
+        # https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0012.md
+        scientific = hackageUntilNixpkgsHas "scientific" "0.3.10.0"
+          "sha256-D8NC86EsnPP1YXcnziZy3OtkONWdXWAVQVUBpdO0LvA=";
+        # HSEC-2026-0018: fromList leaks elements between calls
+        # https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0018.md
+        unordered-containers = hackageUntilNixpkgsHas "unordered-containers" "0.2.21.1"
+          "sha256-Ra7HD9CCpZZddKoLzIXKILbiGCXKJEBOfK2JYUDd6Bw=";
       };
       devShell = {
         tools = hp: {

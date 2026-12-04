@@ -12,6 +12,10 @@ packages:
 -- make sure we don't accidentally pick up forbidden packages
 constraints: foundation < 0, cryptonite < 0, cryptohash < 0
 
+-- HSEC-2026-0007: text-iso8601 < 0.1.1.2 accepts arbitrarily long years,
+-- which aeson's date parsers expose to untrusted JSON.
+constraints: text-iso8601 >= 0.1.1.2
+
 -----------------------------------------------------------------------------
 -- Modded lib:Cabal
 --
