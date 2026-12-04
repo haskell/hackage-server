@@ -10,6 +10,20 @@
   };
 
   perSystem = { system, lib, config, pkgs, ... }:
+  let
+    basePackages = pkgs.haskell.packages.ghc912;
+
+    hackageUntilNixpkgsHas = name: version: hash:
+      let nixpkgsVersion = basePackages.${name}.version;
+      in assert lib.assertMsg (lib.versionOlder nixpkgsVersion version)
+        "nixpkgs now ships ${name}-${nixpkgsVersion}; remove the ${name} override from nix/flake-module.nix";
+      {
+        source = pkgs.fetchzip {
+          url = "https://hackage.haskell.org/package/${name}-${version}/${name}-${version}.tar.gz";
+          inherit hash;
+        };
+      };
+  in
   {
     checks = lib.optionalAttrs pkgs.stdenv.isLinux {
       nixos-test = import ./test.nix {
@@ -50,7 +64,7 @@
     packages.default = config.packages.hackage-server;
 
     haskellProjects.default = {
-      basePackages = pkgs.haskell.packages.ghc912;
+      inherit basePackages;
       # Only include files relevant to the Haskell build so that
       # changes to nix/, flake.nix, etc. don't trigger a rebuild.
       projectRoot = lib.fileset.toSource {
@@ -88,14 +102,26 @@
         # https://community.flake.parts/haskell-flake/dependency#path
         # tls.source = "1.9.0";
         tar.source = "0.7.0.0";
-        commonmark.source = pkgs.fetchzip {
-          url = "https://hackage.haskell.org/package/commonmark-0.3.2/commonmark-0.3.2.tar.gz";
-          hash = "sha256-3xRUMtgZ3c+dydJzPmV0LMM/uV4cEgE/r3R9N0oszMU=";
-        };
-        commonmark-extensions.source = pkgs.fetchzip {
-          url = "https://hackage.haskell.org/package/commonmark-extensions-0.2.8/commonmark-extensions-0.2.8.tar.gz";
-          hash = "sha256-GAx3kAny9uZ4kQ8XctYHeSIDe13bwF2J+bgnJCxyRpk=";
-        };
+        # Quadratic-time parsing and rendering of pathological markdown,
+        # fixed in 0.3.0.1 (no advisory):
+        # https://hackage.haskell.org/package/commonmark-0.3.2/changelog
+        commonmark = hackageUntilNixpkgsHas "commonmark" "0.3.2"
+          "sha256-3xRUMtgZ3c+dydJzPmV0LMM/uV4cEgE/r3R9N0oszMU=";
+        # Footnote rendering without reference-cycle detection,
+        # fixed in 0.2.7.2 (no advisory):
+        # https://hackage.haskell.org/package/commonmark-extensions-0.2.8/changelog
+        commonmark-extensions = hackageUntilNixpkgsHas "commonmark-extensions" "0.2.8"
+          "sha256-GAx3kAny9uZ4kQ8XctYHeSIDe13bwF2J+bgnJCxyRpk=";
+        # HSEC-2026-0011: quadratic-time encoding of large coefficients
+        # https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0011.md
+        # HSEC-2026-0012: out-of-bounds read comparing extreme exponents
+        # https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0012.md
+        scientific = hackageUntilNixpkgsHas "scientific" "0.3.10.0"
+          "sha256-D8NC86EsnPP1YXcnziZy3OtkONWdXWAVQVUBpdO0LvA=";
+        # HSEC-2026-0018: fromList leaks elements between calls
+        # https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0018.md
+        unordered-containers = hackageUntilNixpkgsHas "unordered-containers" "0.2.21.1"
+          "sha256-Ra7HD9CCpZZddKoLzIXKILbiGCXKJEBOfK2JYUDd6Bw=";
       };
       devShell = {
         tools = hp: {
