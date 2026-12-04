@@ -88,6 +88,14 @@
         # https://community.flake.parts/haskell-flake/dependency#path
         # tls.source = "1.9.0";
         tar.source = "0.7.0.0";
+        commonmark.source = pkgs.fetchzip {
+          url = "https://hackage.haskell.org/package/commonmark-0.3.2/commonmark-0.3.2.tar.gz";
+          hash = "sha256-3xRUMtgZ3c+dydJzPmV0LMM/uV4cEgE/r3R9N0oszMU=";
+        };
+        commonmark-extensions.source = pkgs.fetchzip {
+          url = "https://hackage.haskell.org/package/commonmark-extensions-0.2.8/commonmark-extensions-0.2.8.tar.gz";
+          hash = "sha256-GAx3kAny9uZ4kQ8XctYHeSIDe13bwF2J+bgnJCxyRpk=";
+        };
       };
       devShell = {
         tools = hp: {

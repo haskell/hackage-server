@@ -49,7 +49,7 @@ instance ToPlainText (HHtml a) where
 instance Rangeable (Html a) => Rangeable (HHtml a) where
   ranged sr (HHtml x) = HHtml $ ranged sr x
 
-instance (Rangeable (Html a), Rangeable (HHtml a)) => IsInline (HHtml a) where
+instance Rangeable (Html a) => IsInline (HHtml a) where
   lineBreak = HHtml lineBreak
   softBreak = HHtml softBreak
   str t = HHtml (str t)
@@ -64,8 +64,7 @@ instance (Rangeable (Html a), Rangeable (HHtml a)) => IsInline (HHtml a) where
   code t = HHtml $ code t
   rawInline f t = HHtml (rawInline f t)
 
-instance (Rangeable (Html a), IsInline (HHtml a))
-     => IsBlock (HHtml a) (HHtml a) where
+instance Rangeable (Html a) => IsBlock (HHtml a) (HHtml a) where
   paragraph ils = HHtml $ paragraph $ unHHtml ils
   plain ils = HHtml $ plain $ unHHtml ils
   thematicBreak = HHtml thematicBreak
@@ -87,8 +86,7 @@ instance HasPipeTable (HHtml a) (HHtml a) where
   pipeTable aligns heads rows =
     HHtml $ pipeTable aligns (map unHHtml heads) (map (map unHHtml) rows)
 
-instance (Rangeable (Html a), Rangeable (HHtml a))
-         => HasTaskList (HHtml a) (HHtml a) where
+instance Rangeable (Html a) => HasTaskList (HHtml a) (HHtml a) where
   taskList ltype lspacing items =
     HHtml $ taskList ltype lspacing
           $ map (\(done, bl) -> (done, unHHtml bl)) items
