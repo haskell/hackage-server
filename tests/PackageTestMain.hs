@@ -69,6 +69,7 @@ cabalPackageCheckTests =
   -- Successful tests
     , testCase "Missing directories in tar file" missingDirsInTarFileTest
     , testCase "Accept GHC 9.2 LANGUAGE extensions" acceptGHC902LanguageExtensions
+    , testCase "Mirror accepts old package" mirrorOldPackage
     ]
 
 ---------------------------------------------------------------------------
@@ -116,6 +117,15 @@ missingDirsInTarFileTest =
 
 acceptGHC902LanguageExtensions :: Assertion
 acceptGHC902LanguageExtensions = successTest "LANGUAGE-GHC-9.2"
+
+-- | Mirrors must accept old packages without @cabal-version@ or with a BOM (issue #1515).
+
+mirrorOldPackage :: Assertion
+mirrorOldPackage =
+  do tar <- tarGzFile "old-package-0"
+     case unpackPackageRaw "old-package-0.tar.gz" tar of
+       Right _ -> return ()
+       Left err -> assertFailure $ "Expected success, but got: " ++ show err
 
 ---------------------------------------------------------------------------
 -- * Auxiliary functions to construct tests

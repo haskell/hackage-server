@@ -101,7 +101,7 @@ unpackPackage :: UTCTime -> FilePath -> ByteString
 unpackPackage now tarGzFile contents =
   runUploadMonad $ do
     (pkgId, tarIndex) <- tarPackageChecks False now tarGzFile contents
-    (pkgDesc, warnings, cabalEntry) <- basicChecks pkgId tarIndex
+    (pkgDesc, warnings, cabalEntry) <- basicChecks False pkgId tarIndex
     mapM_ throwError warnings
     extraChecks pkgDesc pkgId tarIndex
     return (pkgDesc, cabalEntry)
@@ -112,7 +112,7 @@ unpackPackageRaw :: FilePath -> ByteString
 unpackPackageRaw tarGzFile contents =
   runUploadMonad $ do
     (pkgId, tarIndex) <- tarPackageChecks True noTime tarGzFile contents
-    (pkgDesc, _warnings, cabalEntry) <- basicChecks pkgId tarIndex
+    (pkgDesc, _warnings, cabalEntry) <- basicChecks True pkgId tarIndex
     return (pkgDesc, cabalEntry)
   where
     noTime = UTCTime (fromGregorian 1970 1 1) 0
@@ -155,10 +155,11 @@ tarPackageChecks lax now tarGzFile contents = do
 type TarIndex = [(FilePath, File)]
 data File = Directory | NormalFile ByteString | Link FilePath deriving Show
 
-basicChecks :: PackageIdentifier
+basicChecks :: Bool
+            -> PackageIdentifier
             -> TarIndex
             -> UploadMonad (GenericPackageDescription, [String], ByteString)
-basicChecks pkgid tarIndex = do
+basicChecks lax pkgid tarIndex = do
   -- Extract the .cabal file from the tarball
   let cabalEntries = [ content | (fp, NormalFile content) <- tarIndex
                                , fp == cabalFileName ]
@@ -177,7 +178,7 @@ basicChecks pkgid tarIndex = do
     [] -> throwError $ "The " ++ quote cabalFileName
                     ++ " file is missing from the package tarball."
 
-  when (startsWithBOM cabalEntry) $
+  when (not lax && startsWithBOM cabalEntry) $
     throwError $ "The cabal file starts with a Unicode byte order mark (BOM), "
               ++ "which causes problems for older versions of cabal. Please "
               ++ "save the package's cabal file as UTF8 without the BOM."
@@ -193,7 +194,7 @@ basicChecks pkgid tarIndex = do
 
   -- make sure the parseSpecVer heuristic agrees with the full parser
   let specVer = specVersion $ packageDescription pkgDesc
-  specVersionChecks specVerOk specVer
+  unless lax $ specVersionChecks specVerOk specVer
 
   -- Check that the name and version in Cabal file match
   when (packageName pkgDesc /= packageName pkgid) $
