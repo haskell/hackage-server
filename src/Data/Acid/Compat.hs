@@ -42,6 +42,9 @@ import Data.SafeCopy
 -- where @My.Qualified.Module@ is the full module name of the /original/
 -- location of the call to 'makeAcidic'. The original module name should be
 -- found in the reference to this note.
+--
+-- This is also why some feature modules are not named as they would ideally
+-- be; see Note [Store abstraction] in "Distribution.Server.Framework.Feature".
 
 
 -- | Generate a @Data.Acid.Core.Tag@ for some type @a@, explicitly overriding
