@@ -49,7 +49,7 @@ included-files:
   - "*.hs"
   - "*.hs-boot"
   - "*.html"
-  - "*.html.st"
+  - "*.st"
   - "*.js"
   - "*.json"
   - "*.lhs"
