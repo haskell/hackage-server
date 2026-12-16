@@ -479,6 +479,14 @@ userNotifyFeature UserFeature{..}
     notifyCronAction = do
         (notifyPrefs, lastNotifyTime) <- Store.getNotificationData notifyStore
         now <- getCurrentTime
+        -- Claim the window before sending, so that a concurrent run (say, from
+        -- another server on the same store) skips it rather than sending the
+        -- same notifications again. If sending then fails, those are lost.
+        claimed <- Store.claimNotifyWindow notifyStore lastNotifyTime now
+        when claimed $
+          sendNotifications notifyPrefs lastNotifyTime now
+
+    sendNotifications notifyPrefs lastNotifyTime now = do
         let trimLastTime = if diffUTCTime now lastNotifyTime > (60*60*6) -- cap at 6hr
                              then addUTCTime (negate $ (60*60*6)) now
                              else lastNotifyTime -- for testing you can increase this
@@ -515,12 +523,7 @@ userNotifyFeature UserFeature{..}
           getNotificationEmails userFeatureServerEnv userDetailsFeature userIdToName templates notifications
         mapM_ sendNotifyEmailAndDelay emails
 
-        Store.setNotifyTime notifyStore now
-
-    collectAdminActions earlier now = do
-        aLog <- queryGetAdminLog
-        let isRecent (t,_,_,_) = t > earlier && t <= now
-        return $ filter isRecent $ aLog
+    collectAdminActions earlier now = queryAdminLogBetween earlier now
 
     collectDocReport earlier now = do
         rpts <- queryReportsBetween earlier now
@@ -563,7 +566,7 @@ userNotifyFeature UserFeature{..}
                   NotifyNewRevision
                     { notifyPackageId = pkgInfoId pkg
                     , notifyRevisions =
-                        filter (\(t, _) -> earlier < t && t <= now)
+                        filter ((\t -> earlier < t && t <= now) . uploadInfoTime)
                           $ pkgAllRevisionsUploadInfos pkg
                     }
               else do
@@ -658,7 +661,7 @@ notificationUserIds :: (UserId, Notification) -> [UserId]
 notificationUserIds (recipient, notif) =
   recipient : case notif of
     NotifyNewVersion{notifyPackageInfo} -> [pkgLatestUploadUser notifyPackageInfo]
-    NotifyNewRevision{notifyRevisions} -> map snd notifyRevisions
+    NotifyNewRevision{notifyRevisions} -> map uploadInfoUser notifyRevisions
     NotifyMaintainerUpdate{notifyUserActor, notifyUserSubject} -> [notifyUserActor, notifyUserSubject]
     NotifyDocsBuild{} -> []
     NotifyUpdateTags{} -> []
@@ -796,14 +799,15 @@ getNotificationEmails
     renderNotifyNewVersion pkg =
       EmailContentParagraph $
         "Package upload, " <> renderPkgLink (pkgInfoId pkg) <> ", by " <>
-        renderUserTime (pkgLatestUploadUser pkg) (pkgLatestUploadTime pkg)
+        renderUploadInfo (UploadInfo (pkgLatestUploadTime pkg) (pkgLatestUploadUser pkg))
 
+    renderNotifyNewRevision :: PackageIdentifier -> [UploadInfo] -> EmailContent
     renderNotifyNewRevision pkg revs =
       EmailContentParagraph ("Package metadata revision(s), " <> renderPkgLink pkg <> ":")
-      <> EmailContentList (map (uncurry $ flip renderUserTime) $ sortOn (Down . fst) revs)
+      <> EmailContentList (map renderUploadInfo $ sortOn (Down . uploadInfoTime) revs)
 
     renderNotifyMaintainerUpdate updateType userActor userSubject pkg reason time =
-      EmailContentParagraph ("Group modified by " <> renderUserTime userActor time <> ":")
+      EmailContentParagraph ("Group modified by " <> renderUploadInfo (UploadInfo time userActor) <> ":")
       <> EmailContentList
           [ case updateType of
               MaintainerAdded ->
@@ -870,7 +874,7 @@ getNotificationEmails
 
     renderTime = emailContentStr . formatTime defaultTimeLocale "%c"
 
-    renderUserTime u t = renderUser u <> " [" <> renderTime t <> "]"
+    renderUploadInfo (UploadInfo t u) = renderUser u <> " [" <> renderTime t <> "]"
 
 {----- Utilities -----}
 

@@ -256,6 +256,7 @@ library
     Distribution.Server.Packages.ModuleForest
     Distribution.Server.Packages.PackageIndex
     Distribution.Server.Packages.Types
+    Distribution.Server.Packages.Acid
     Distribution.Server.Packages.Unpack
     Distribution.Server.Packages.Render
     Distribution.Server.Packages.ChangeLog
@@ -311,6 +312,7 @@ library
     Distribution.Server.Features.Core.Acid
     Distribution.Server.Features.Core.State
     Distribution.Server.Features.Core.Store
+    Distribution.Server.Features.Core.Types
       Distribution.Server.Features.Core.Backup
       Distribution.Server.Features.Security
       Distribution.Server.Features.Security.Acid

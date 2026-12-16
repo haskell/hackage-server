@@ -235,7 +235,7 @@ htmlFeature :: ServerEnv
 
 htmlFeature env@ServerEnv{..}
             user
-            core@CoreFeature{queryGetPackageIndex}
+            core@CoreFeature{queryLatestPackages}
             packages upload
             candidates versions
             revf@ReverseFeature{..}
@@ -363,8 +363,8 @@ htmlFeature env@ServerEnv{..}
 
     packageIndex :: IO Response
     packageIndex = do
-       index <- queryGetPackageIndex
-       let htmlIndex = toResponse $ Resource.XHtml $ Pages.packageIndex index
+       pkgs <- queryLatestPackages
+       let htmlIndex = toResponse $ Resource.XHtml $ Pages.packageIndex pkgs
        return htmlIndex
 
     packagesPage :: IO Response
@@ -638,7 +638,7 @@ mkHtmlCore ServerEnv{serverBaseURI, serverBlobStore}
             pkgname = packageName realpkg
             docURL  = packageDocsContentUri docs realpkg
             execs   = rendExecNames render
-            pkgdesc = flattenPackageDescription $ pkgDesc pkg
+            pkgdesc = flattenPackageDescription $ pkgDesc $ pkgLatestRevision pkg
             maintainers = maintainersGroup pkgname
 
         prefInfo      <- queryGetPreferredInfo pkgname
@@ -821,7 +821,7 @@ mkHtmlCore ServerEnv{serverBaseURI, serverBlobStore}
                 (cabalFileByteString prev)
                 (cabalFileByteString curr)
 
-      userIdToName <- queryUserNamesFor (map snd uploadInfos)
+      userIdToName <- queryUserNamesFor (map uploadInfoUser uploadInfos)
       cacheControl [NoCache] (etagFromHash numRevisions)
       template <- getTemplate templates "revisions.html"
       return $ toResponse $ template
@@ -836,7 +836,7 @@ mkHtmlCore ServerEnv{serverBaseURI, serverBlobStore}
         revisionToTemplate :: (UserId -> UserName) -> UploadInfo -> Int
                            -> (SHA256Digest, [Change])
                            -> TemplateVal
-        revisionToTemplate userIdToName (utime, uid) revision (sha256hash, changes) =
+        revisionToTemplate userIdToName (UploadInfo utime uid) revision (sha256hash, changes) =
           let uname = userIdToName uid
            in templateDict
                 [ templateVal "number" revision
@@ -1175,9 +1175,7 @@ mkHtmlCandidates :: ServerEnv
                  -> Templates
                  -> HtmlCandidates
 mkHtmlCandidates ServerEnv{..} utilities@HtmlUtilities{..}
-                 CoreFeature{ coreResource = CoreResource{packageInPath}
-                            , queryGetPackageIndex
-                            }
+                 CoreFeature{ coreResource = CoreResource{packageInPath} }
                  VersionsFeature{ queryGetPreferredInfo }
                  UploadFeature{..}
                  DocumentationFeature{documentationResource, queryDocumentation,..}
@@ -1381,8 +1379,7 @@ mkHtmlCandidates ServerEnv{..} utilities@HtmlUtilities{..}
       uid <- guardAuthorisedAsMaintainer (packageName candidate)
 
       let pkgid = packageId candidate
-      packages <- queryGetPackageIndex
-      checkPublish uid packages candidate >>= \case
+      checkPublish uid candidate >>= \case
           Just err -> throwError err
           Nothing  -> do
               return $ toResponse $ Resource.XHtml $ hackagePage "Publishing candidates"

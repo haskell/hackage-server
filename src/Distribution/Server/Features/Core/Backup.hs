@@ -141,7 +141,7 @@ importCabalMetadata _fp (_versionStr:_headers:body) =
        index   <- parseRead    "index"   strIndex
        utcTime <- parseUTCTime "time"    strTime
        user    <- parseText    "user-id" strUser
-       return (index, (utcTime, user))
+       return (index, UploadInfo utcTime user)
     fromRecord x = fail $ "Error processing versions list: " ++ show x
 importCabalMetadata fp _ =
     fail $ "Invalid cabal metadata in " ++ foldr1 (</>) fp
@@ -162,7 +162,7 @@ importTarballMetadata _fp ([strVersion]:_headers:body) = do
        infoTarGzLength <- parseRead   "tar-gz-len"    strTarGzLen
        infoTarGzSHA256 <- parseSHA    "tar-gz-sha256" strTarGzSHA256
        infoTarMD5      <- parseBlobId "tar-md5"       strTarMD5
-       return (index, ((utcTime, user), Just TarballInfo{..}))
+       return (index, (UploadInfo utcTime user, Just TarballInfo{..}))
     fromRecord_v2 x = fail $ "Error processing versions list: " ++ show x
 
     fromRecord_v1 :: Record -> Restore (Int, (UploadInfo, Maybe TarballInfo))
@@ -170,7 +170,7 @@ importTarballMetadata _fp ([strVersion]:_headers:body) = do
        index   <- parseRead    "index"   strIndex
        utcTime <- parseUTCTime "time"    strTime
        user    <- parseText    "user-id" strUser
-       return (index, ((utcTime, user), Nothing))
+       return (index, (UploadInfo utcTime user, Nothing))
     fromRecord_v1 x = fail $ "Error processing versions list: " ++ show x
 importTarballMetadata fp _ =
     fail $ "Invalid tarball metadata in " ++ foldr1 (</>) fp
@@ -282,7 +282,7 @@ partialToFullPkg (pkgId, PartialPkg{..}) = do
            ++ show (fst y) ++") found, but file itself missing"
 
     sortByUploadTimes :: [(a, UploadInfo)] -> [(a, UploadInfo)]
-    sortByUploadTimes = sortBy (comparing (fst . snd))
+    sortByUploadTimes = sortBy (comparing (uploadInfoTime . snd))
 
 -- Workaround: in zlib prior to 0.5.4.1, GZip.decompress would not fully
 -- consume the input data (because the gzip format means it knows when
@@ -335,7 +335,7 @@ cabalListToExport pkgId cabalInfos =
         versionCSVKey = ["index", "time", "user-id"]
 
     metadataEntry :: (Int, UploadInfo) -> Record
-    metadataEntry (index, (time, user)) = [
+    metadataEntry (index, UploadInfo time user) = [
         show (index :: Int)
       , formatUTCTime time
       , display user
@@ -373,7 +373,7 @@ tarballListToExport pkgId tarballInfos =
                         ]
 
     metadataEntry :: (Int, (TarballInfo, UploadInfo)) -> Record
-    metadataEntry (index, (TarballInfo{..}, (time, user))) = [
+    metadataEntry (index, (TarballInfo{..}, UploadInfo time user)) = [
         show (index :: Int)
       , formatUTCTime time
       , display user

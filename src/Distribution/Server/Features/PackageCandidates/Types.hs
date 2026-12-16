@@ -9,6 +9,7 @@
 -----------------------------------------------------------------------------
 module Distribution.Server.Features.PackageCandidates.Types where
 
+import Distribution.Server.Packages.Acid ()
 import Distribution.Server.Packages.Types (PkgInfo(..))
 import Distribution.Server.Framework.Instances ()
 import Distribution.Server.Framework.MemSize
