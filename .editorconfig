@@ -1,0 +1,15 @@
+# https://editorconfig.org
+#
+# Keep this in line with `fix-whitespace.yaml`, which the `whitespace` flake
+# check enforces.
+
+root = true
+
+[{*.hs,*.hs-boot,*.lhs,*.x,*.y,*.cabal,cabal.project,cabal.project.local,cabal.haskell-ci,*.css,*.html,*.st,*.js,*.json,*.md,*.rst,*.sh,*.txt,*.example,*.yaml,*.yml,LICENSE,.authorspellings,.dockerignore,.gitignore}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[{*.hs,*.hs-boot,*.lhs,*.x,*.y}]
+indent_style = space

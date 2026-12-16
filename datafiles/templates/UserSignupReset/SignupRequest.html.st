@@ -63,7 +63,7 @@ var hash = document.getElementById("hash");
 
 function changeCaptcha() {
   var xmlHttp = new XMLHttpRequest();
-  xmlHttp.onreadystatechange = function() { 
+  xmlHttp.onreadystatechange = function() {
       if (xmlHttp.readyState == 4 && xmlHttp.status == 200) {
         var res = JSON.parse(xmlHttp.responseText);
         if (typeof res == "object" && typeof res.timestamp == "string" && typeof res.hash == "string" && typeof res.base64image == "string") {

@@ -59,7 +59,7 @@ renderSitemapIndex serverBaseURI sitemaps =
   where
     serverBaseURI' = T.pack (show serverBaseURI)
     renderLink :: String -> Xml Elem
-    renderLink uri = xelem "sitemap" $ 
+    renderLink uri = xelem "sitemap" $
       xelems [
         xelem "loc" (xtext (serverBaseURI' <> T.pack (uri)))
       ]

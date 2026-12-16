@@ -168,7 +168,7 @@
     \$.post(votesUrl, formData).done(function(data) {
         if(data != "Package voted for successfully") {
             modal.open({ content: data});
-	}
+        }
     });
   });
   \$('.clear-rating').click(function(e) {
@@ -181,7 +181,7 @@
       success: function(result) {
         if(result != "Package vote removed successfully") {
           modal.open({ content: result });
-	}
+        }
       }
     });
   });
