@@ -1,0 +1,14 @@
+﻿name:                old-package
+version:             0
+synopsis:            Synopsis
+description:         Description
+license:             BSD3
+license-file:        LICENSE
+author:              Hackage Server Team
+maintainer:          no@email.com
+category:            Test case
+build-type:          Simple
+
+executable old-package
+  main-is:             Main.hs
+  build-depends:       base

@@ -80,6 +80,10 @@ extra-source-files:
   tests/unpack-checks/LANGUAGE-GHC-9.2/Main.hs
   tests/unpack-checks/LANGUAGE-GHC-9.2/Setup.hs
   tests/unpack-checks/LANGUAGE-GHC-9.2/LANGUAGE-GHC.cabal
+  tests/unpack-checks/old-package-0/LICENSE
+  tests/unpack-checks/old-package-0/Main.hs
+  tests/unpack-checks/old-package-0/Setup.hs
+  tests/unpack-checks/old-package-0/old-package.cabal
   libstemmer_c/src_c/stem_ISO_8859_1_english.h
   libstemmer_c/include/libstemmer.h
   libstemmer_c/runtime/api.h
