@@ -6,11 +6,13 @@ module Distribution.Server.Features.Vouch (VouchFeature(..), initVouchFeature, j
 import Distribution.Server.Features.Vouch.Acid (acidStore)
 import qualified Distribution.Server.Features.Vouch.Store as Store
 import Distribution.Server.Features.Vouch.Types
-import Control.Monad (when, join)
-import Control.Monad.Except (runExceptT, throwError)
 import Control.Monad.IO.Class (MonadIO)
 import qualified Data.ByteString.Lazy.Char8 as LBS
-import Data.Time (UTCTime(..), addUTCTime, getCurrentTime, nominalDay, secondsToDiffTime)
+import Data.List (sortOn)
+import Data.Ord (Down(..))
+import Data.Map (Map)
+import qualified Data.Map as Map
+import Data.Time (UTCTime(..), getCurrentTime, secondsToDiffTime)
 import Data.Time.Format.ISO8601 (formatShow, iso8601Format)
 import Text.XHtml.Strict (prettyHtmlFragment, stringToHtml, li)
 
@@ -36,44 +38,22 @@ data VouchFeature =
 instance IsHackageFeature VouchFeature where
   getFeatureInterface = vouchFeatureInterface
 
-requiredCountOfVouches :: Int
-requiredCountOfVouches = 2
-
-isWithinLastMonth :: UTCTime -> (UserId, UTCTime) -> Bool
-isWithinLastMonth now (_, vouchTime) =
-  addUTCTime (30 * nominalDay) vouchTime >= now
-
 judgeVouch
   :: Group.UserIdSet
   -> UTCTime
   -> UserId
-  -> [(UserId, UTCTime)]
-  -> [(UserId, UTCTime)]
+  -> Map UserId UTCTime
+  -> Map UserId UTCTime
   -> UserId
   -> Either VouchError VouchSuccess
-judgeVouch ugroup now vouchee vouchersForVoucher existingVouchers voucher = join . runExceptT $ do
-  when (not (voucher `Group.member` ugroup)) $
-    throwError NotAnUploader
-  -- You can only vouch for non-uploaders, so if this list has items, the user is uploader because of these vouches.
-  -- Make sure none of them are too recent.
-  when (length vouchersForVoucher >= requiredCountOfVouches && any (isWithinLastMonth now) vouchersForVoucher) $
-    throwError You'reTooNew
-  when (vouchee `Group.member` ugroup) $
-    throwError VoucheeAlreadyUploader
-  when (length existingVouchers >= requiredCountOfVouches) $
-    throwError AlreadySufficientlyVouched
-  when (voucher `elem` map fst existingVouchers) $
-    throwError YouAlreadyVouched
-  pure $
-    if length existingVouchers == requiredCountOfVouches - 1
-       then AddVouchComplete
-       else
-         let stillRequired = requiredCountOfVouches - length existingVouchers - 1
-          in AddVouchIncomplete stillRequired
+judgeVouch ugroup now vouchee vouchersForVoucher existingVouchers voucher =
+  judgeVouchWith (voucher `Group.member` ugroup) (vouchee `Group.member` ugroup)
+                 now vouchersForVoucher existingVouchers voucher
 
-renderToLBS :: (UserId -> ServerPartE UserInfo) -> [(UserId, UTCTime)] -> ServerPartE TemplateAttr
+-- | Render who vouched and when, newest first.
+renderToLBS :: (UserId -> ServerPartE UserInfo) -> Map UserId UTCTime -> ServerPartE TemplateAttr
 renderToLBS lookupUserInfo vouches = do
-  rendered <- traverse (renderVouchers lookupUserInfo) vouches
+  rendered <- traverse (renderVouchers lookupUserInfo) (sortOn (Down . snd) (Map.toList vouches))
   pure $
     templateUnescaped "vouches" $
       if null rendered
@@ -131,7 +111,7 @@ initVouchFeature ServerEnv{serverStateDir, serverTemplatesDir, serverTemplatesMo
             errBadRequest "Already endorsed" [MText "You have already endorsed this user."]
           Right result -> do
             Store.addVouch vouchStore vouchee (voucher, now)
-            param <- renderToLBS lookupUserInfo $ existingVouchers ++ [(voucher, now)]
+            param <- renderToLBS lookupUserInfo $ Map.insert voucher now existingVouchers
             case result of
               AddVouchComplete -> do
                 -- enqueue vouching completed notification

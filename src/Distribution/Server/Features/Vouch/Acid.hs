@@ -7,6 +7,7 @@ import qualified Distribution.Server.Features.Vouch.Store as Store
 import Distribution.Server.Framework
 import Distribution.Server.Framework.BackupRestore (RestoreBackup(..))
 
+import qualified Data.Map as Map
 import qualified Data.Set as Set
 
 acidStore :: FilePath -> IO Store.Backend
@@ -14,7 +15,7 @@ acidStore stateDir = do
   vouchState <- vouchStateComponent stateDir
   pure Store.Backend {
       Store.backendStore = Store.Store {
-          Store.getVouchesFor = \uid -> queryState vouchState (Acid.GetVouchesFor uid)
+          Store.getVouchesFor = \uid -> Map.fromList <$> queryState vouchState (Acid.GetVouchesFor uid)
         , Store.addVouch = \uid entry -> updateState vouchState (Acid.PutVouch uid entry)
         , Store.queueVouchCompleteNotification = \uid -> do
             Acid.VouchData vouches notNotified <- queryState vouchState Acid.GetVouchesData

@@ -1,5 +1,6 @@
 module Main where
 
+import qualified Data.Map as Map
 import Data.Time (UTCTime(UTCTime), fromGregorian)
 
 import Distribution.Server.Features.Vouch (judgeVouch)
@@ -21,8 +22,8 @@ allTests = testGroup "VouchTest"
           (fromList [voucher]) -- uploaders. Can't vouch if user is not a voucher
           (UTCTime (fromGregorian 2020 1 1) 0)
           vouchee
-          [] -- vouchers for voucher. If this short enough, voucher is assumed to be old enough to vouch themselves.
-          [] -- no existing vouchers
+          Map.empty -- vouchers for voucher. If this short enough, voucher is assumed to be old enough to vouch themselves.
+          Map.empty -- no existing vouchers
           voucher
   , testCase "happy path, vouch added, no more vouches needed" $ do
       let ref = Right AddVouchComplete
@@ -34,8 +35,8 @@ allTests = testGroup "VouchTest"
           (fromList [voucher])
           (UTCTime (fromGregorian 2020 1 1) 0)
           vouchee
-          []
-          [(otherVoucherForVouchee, UTCTime (fromGregorian 2020 1 1) 0)]
+          Map.empty
+          (Map.fromList [(otherVoucherForVouchee, UTCTime (fromGregorian 2020 1 1) 0)])
           voucher
   , testCase "non-uploader tried to vouch" $ do
       let ref = Left NotAnUploader
@@ -46,8 +47,8 @@ allTests = testGroup "VouchTest"
           (fromList []) -- empty. Should contain voucher for operation to proceed.
           (UTCTime (fromGregorian 2020 1 1) 0)
           vouchee
-          []
-          []
+          Map.empty
+          Map.empty
           voucher
   , testCase "voucher too new" $ do
       let ref = Left You'reTooNew
@@ -61,10 +62,11 @@ allTests = testGroup "VouchTest"
           (fromList [voucher])
           now
           vouchee
-          [ (fstVoucherForVoucher, now) -- These two timestamps are too new
-          , (sndVoucherForVoucher, now)
-          ]
-          []
+          (Map.fromList
+            [ (fstVoucherForVoucher, now) -- These two timestamps are too new
+            , (sndVoucherForVoucher, now)
+            ])
+          Map.empty
           voucher
   , testCase "vouchee already uploader" $ do
       let ref = Left VoucheeAlreadyUploader
@@ -76,8 +78,8 @@ allTests = testGroup "VouchTest"
           (fromList [voucher, vouchee]) -- vouchee is here. So they're already an uploader.
           now
           vouchee
-          []
-          []
+          Map.empty
+          Map.empty
           voucher
   , testCase "already vouched" $ do
       let ref = Left YouAlreadyVouched
@@ -88,8 +90,8 @@ allTests = testGroup "VouchTest"
           (fromList [voucher])
           (UTCTime (fromGregorian 2020 1 1) 0)
           vouchee
-          []
-          [(voucher, UTCTime (fromGregorian 2020 1 1) 0)] -- voucher is here. So they already vouched
+          Map.empty
+          (Map.fromList [(voucher, UTCTime (fromGregorian 2020 1 1) 0)]) -- voucher is here. So they already vouched
           voucher
   ]
 

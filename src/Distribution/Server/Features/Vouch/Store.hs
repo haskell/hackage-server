@@ -9,6 +9,7 @@ import Distribution.Server.Framework (AbstractStateComponent)
 import Distribution.Server.Users.Types (UserId)
 
 import Control.Monad.Trans (MonadIO)
+import Data.Map (Map)
 import Data.Time (UTCTime)
 
 data Backend = Backend {
@@ -17,7 +18,8 @@ data Backend = Backend {
   }
 
 data Store = Store {
-    getVouchesFor                      :: forall m. MonadIO m => UserId -> m [(UserId, UTCTime)]
+    -- | Who has vouched for the user, and when.
+    getVouchesFor                      :: forall m. MonadIO m => UserId -> m (Map UserId UTCTime)
   , addVouch                           :: forall m. MonadIO m => UserId -> (UserId, UTCTime) -> m ()
   , queueVouchCompleteNotification     :: forall m. MonadIO m => UserId -> m ()
   , drainQueuedNotifications           :: forall m. MonadIO m => m [UserId]
