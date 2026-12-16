@@ -514,7 +514,7 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
     updateAddPackage :: MonadIO m => PackageId
                      -> CabalFileText -> UploadInfo
                      -> Maybe PkgTarball -> m Bool
-    updateAddPackage pkgid cabalFile uploadinfo@(_, uid) mtarball = logTiming maxBound ("updateAddPackage " ++ display pkgid) $ do
+    updateAddPackage pkgid cabalFile uploadinfo@(UploadInfo _ uid) mtarball = logTiming maxBound ("updateAddPackage " ++ display pkgid) $ do
       muserInfo <- queryLookupUserId uid
       let Just userInfo = muserInfo
 
@@ -543,7 +543,7 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
           return True
 
     updateAddPackageRevision :: MonadIO m => PackageId -> CabalFileText -> UploadInfo -> m ()
-    updateAddPackageRevision pkgid cabalfile uploadinfo@(_, uid) = logTiming maxBound ("updateAddPackageRevision " ++ display pkgid) $ do
+    updateAddPackageRevision pkgid cabalfile uploadinfo@(UploadInfo _ uid) = logTiming maxBound ("updateAddPackageRevision " ++ display pkgid) $ do
       muserInfo <- queryLookupUserId uid
       let Just userInfo = muserInfo
       (moldpkginfo, newpkginfo) <- Store.addPackageRevision packagesStore
@@ -698,7 +698,7 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
       case pkgLatestTarball pkg of
         Nothing -> errNotFound "Tarball not found"
                      [MText "No tarball exists for this package version."]
-        Just (tarball, (uploadtime, _uid), _revNo) -> do
+        Just (tarball, UploadInfo uploadtime _uid, _revNo) -> do
           let blobId = blobInfoId $ pkgTarballGz tarball
           cacheControl [Public, NoTransform, maxAgeDays 30]
                        (BlobStorage.blobETag blobId)
@@ -712,15 +712,14 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
       pkginfo <- packageInPath dpath >>= lookupPackageId
       -- check that the cabal name matches the package
       guard (lookup "cabal" dpath == Just (display $ packageName pkginfo))
-      let (fileRev, (utime, _uid)) = pkgLatestRevision pkginfo
-          cabalfile = Resource.CabalFile (fromStrict $ cabalFileByteString fileRev) utime
-      return $ toResponse cabalfile
+      let rev = pkgLatestRevision pkginfo
+      return $ toResponse $ toCabalResource rev
 
     serveCabalFileRevisionsList :: DynamicPath -> ServerPartE Response
     serveCabalFileRevisionsList dpath = do
       revisions <- fmap pkgMetadataRevisions $ packageInPath dpath >>= lookupPackageId
-      userIdToName <- queryUserNamesFor (map (snd . snd) (Vec.toList revisions))
-      let revisionToObj rev (cabalFileText, (utime, uid)) =
+      userIdToName <- queryUserNamesFor (map (uploadInfoUser . snd) (Vec.toList revisions))
+      let revisionToObj rev (cabalFileText, UploadInfo utime uid) =
             let uname = userIdToName uid
                 hash = sha256 (fromStrict $ cabalFileByteString cabalFileText)
             in
@@ -738,9 +737,7 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
       pkginfo <- packageInPath dpath >>= lookupPackageId
       let mrev      = lookup "revision" dpath >>= fromReqURI
       case mrev >>= pkgSpecificRevision pkginfo of
-        Just (fileRev, (utime, _uid)) -> return $ toResponse cabalfile
-          where
-            cabalfile = Resource.CabalFile (fromStrict $ cabalFileByteString fileRev) utime
+        Just rev -> return $ toResponse $ toCabalResource rev
         Nothing -> errNotFound "Package revision not found"
                      [MText "Cannot parse revision, or revision out of range."]
 

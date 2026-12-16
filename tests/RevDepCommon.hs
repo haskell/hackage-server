@@ -13,7 +13,7 @@ import           GHC.Generics (Generic)
 
 import           Distribution.Server.Users.Types (UserId(..))
 import           Distribution.Package (PackageIdentifier(..), PackageName, mkPackageName, unPackageName)
-import           Distribution.Server.Packages.Types (PkgInfo(..))
+import           Distribution.Server.Packages.Types (PkgInfo(..), UploadInfo(..))
 import           Distribution.Server.Packages.Types (CabalFileText(..))
 import           Distribution.Version (mkVersion, versionNumbers)
 
@@ -52,7 +52,7 @@ mkPackageWithCabalFileSuffix name intVersion cabalFileSuffix =
   in
   PkgInfo
   (PackageIdentifier name version)
-  (Vector.fromList [(cabalFile, (UTCTime (fromGregorian 2020 1 1) 0, UserId 1))])
+  (Vector.fromList [(cabalFile, UploadInfo (UTCTime (fromGregorian 2020 1 1) 0) (UserId 1))])
   mempty
 
 depsToBS :: Show b => [ b ] -> [BSL.ByteString]

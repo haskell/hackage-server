@@ -16,7 +16,7 @@ import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
 import Distribution.Server.Framework.MemSize
 
 import Distribution.Server.Packages.Types
-         ( CabalFileText(..), PkgInfo(..)
+         ( CabalFileText(..), PkgInfo(..), UploadInfo(..), MetadataRevision(..)
          , TarballRevIx, MetadataRevIx
          , pkgSpecificRevision
          , pkgLatestCabalFileText, pkgLatestUploadInfo
@@ -39,7 +39,6 @@ import Data.SafeCopy (base, deriveSafeCopy)
 
 import Data.Map (Map)
 import qualified Data.Map as Map
-import qualified Data.Vector as Vec
 import Data.ByteString.Lazy (LazyByteString, fromStrict)
 import System.FilePath.Posix
 import Data.Maybe (mapMaybe)
@@ -97,7 +96,7 @@ writeIncremental pkgs =
 
     mkTarEntry (CabalFileEntry pkgid revno timestamp userid username) = do
         pkginfo   <- PackageIndex.lookupPackageId pkgs pkgid
-        cabalfile <- fmap (cabalFileByteString . fst) $
+        cabalfile <- fmap (cabalFileByteString . metaRevCabalFile) $
                      pkgSpecificRevision pkginfo revno
         tarPath   <- either (const Nothing) Just $
                      Tar.toTarPath False fileName
@@ -174,7 +173,7 @@ writeLegacy userIdToName =
   . extraEntries
   where
     setModTime pkgInfo entry =
-      let (utime, uuser) = pkgLatestUploadInfo pkgInfo in
+      let (UploadInfo utime uuser) = pkgLatestUploadInfo pkgInfo in
       entry {
         Tar.entryTime      = utcToUnixTime utime,
         Tar.entryOwnership = Tar.Ownership {

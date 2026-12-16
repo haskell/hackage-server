@@ -116,7 +116,7 @@ constructRevDeps index nodemap =
 
 getDeps :: PkgInfo -> [Dependency]
 getDeps pkg =
-    concatMap harvestDependencies (maybeToList $ condLibrary $ pkgDesc pkg)
+    concatMap harvestDependencies (maybeToList $ condLibrary $ pkgDesc $ pkgLatestRevision pkg)
 
 getDepNames :: PkgInfo -> [PackageName]
 getDepNames pkg =
