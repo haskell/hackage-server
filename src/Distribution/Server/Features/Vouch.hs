@@ -38,6 +38,7 @@ data VouchFeature =
 instance IsHackageFeature VouchFeature where
   getFeatureInterface = vouchFeatureInterface
 
+-- | 'judgeVouchWith', taking whether the users are uploaders from the group.
 judgeVouch
   :: Group.UserIdSet
   -> UTCTime
@@ -96,9 +97,11 @@ initVouchFeature ServerEnv{serverStateDir, serverTemplatesDir, serverTemplatesMo
         ugroup <- liftIO $ Group.queryUserGroup uploadersGroup
         now <- liftIO getCurrentTime
         vouchee <- lookupUserName =<< userNameInPath dpath
-        vouchersForVoucher <- Store.getVouchesFor vouchStore voucher
-        existingVouchers <- Store.getVouchesFor vouchStore vouchee
-        case judgeVouch ugroup now vouchee vouchersForVoucher existingVouchers voucher of
+        -- The checks and the insert happen in one transaction. Whether the two
+        -- users are uploaders comes from the uploaders group, another store.
+        added <- Store.addVouchIfAllowed vouchStore vouchee voucher now
+                   (voucher `Group.member` ugroup) (vouchee `Group.member` ugroup)
+        case added of
           Left NotAnUploader ->
             errBadRequest "Not an uploader" [MText "You must be an uploader yourself to endorse other users."]
           Left You'reTooNew ->
@@ -109,15 +112,12 @@ initVouchFeature ServerEnv{serverStateDir, serverTemplatesDir, serverTemplatesMo
             errBadRequest "Already sufficiently endorsed" [MText "There are already a sufficient number of endorsements for this user."]
           Left YouAlreadyVouched ->
             errBadRequest "Already endorsed" [MText "You have already endorsed this user."]
-          Right result -> do
-            Store.addVouch vouchStore vouchee (voucher, now)
+          Right (result, existingVouchers) -> do
             param <- renderToLBS lookupUserInfo $ Map.insert voucher now existingVouchers
             case result of
               AddVouchComplete -> do
-                -- enqueue vouching completed notification
+                -- addVouchIfAllowed queued the completion notification,
                 -- which will be read using drainQueuedNotifications
-                Store.queueVouchCompleteNotification vouchStore vouchee
-
                 liftIO $ Group.addUserToGroup uploadersGroup vouchee
                 pure . toResponse $ vouchTemplate
                   [ "msg" $= "Added endorsement. User is now an uploader!"
