@@ -267,7 +267,7 @@ uploadFeature ServerEnv{serverBlobStore = store}
         let (UploadResult pkg pkgStr _) = uresult
             pkgid      = packageId pkg
             cabalfile  = CabalFileText $ toStrict pkgStr
-            uploadinfo = (now, uid)
+            uploadinfo = UploadInfo now uid
         success <- updateAddPackage pkgid cabalfile uploadinfo (Just tarball)
         if success
           then do

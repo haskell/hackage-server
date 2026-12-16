@@ -87,7 +87,7 @@ initSecurityFeature env = do
     indexEntriesFor pkgInfo =
       case pkgLatestTarball pkgInfo of
         Nothing -> []
-        Just (_tarball, (uploadTime, _uploadUserId), latestRev) ->
+        Just (_tarball, UploadInfo uploadTime _uploadUserId, latestRev) ->
           [MetadataEntry (pkgInfoId pkgInfo) (TarballRevIx latestRev) uploadTime]
 
 -- | The main security feature

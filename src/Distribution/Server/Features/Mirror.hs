@@ -162,7 +162,7 @@ mirrorFeature ServerEnv{serverBlobStore = store}
         pkgid       <- packageTarballInPath dpath
         fileContent <- expectCompressedTarball
         time        <- liftIO getCurrentTime
-        let uploadinfo = (time, uid)
+        let uploadinfo = UploadInfo time uid
         res <- liftIO $ BlobStorage.addWith store fileContent $ \fileContent' ->
                  let filename = display pkgid <.> "tar.gz"
                  in case Upload.unpackPackageRaw filename fileContent' of
@@ -233,7 +233,7 @@ mirrorFeature ServerEnv{serverBlobStore = store}
         pkgid :: PackageId <- packageInPath dpath
         fileContent <- BS.L.toStrict <$> expectTextPlain
         time <- liftIO getCurrentTime
-        let uploadData = (time, uid)
+        let uploadData = UploadInfo time uid
             filename = display pkgid <.> "cabal"
 
         case runParseResult $ parseGenericPackageDescription fileContent of

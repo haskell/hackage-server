@@ -111,7 +111,7 @@ editCabalFilesFeature _env templates
                 template' <- getTemplate templates "cabalFilePublished.html"
                 time <- liftIO getCurrentTime
                 updateAddPackageRevision pkgid (CabalFileText newRevision)
-                                               (time, uid)
+                                               (UploadInfo time uid)
                 ok $ toResponse $ template'
                   [ "pkgid"     $= pkgid
                   , "cabalfile" $= newRevision
