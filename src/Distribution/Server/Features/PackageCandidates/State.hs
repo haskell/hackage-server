@@ -1,9 +1,14 @@
 {-# LANGUAGE DeriveDataTypeable, TypeFamilies, TemplateHaskell, NamedFieldPuns #-}
+-- The SafeCopy instance for 'CandPkgInfo' is an orphan on purpose: how
+-- candidates are serialised is part of the acid-state backend, not of the
+-- types.
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 module Distribution.Server.Features.PackageCandidates.State where
 
 import Distribution.Server.Features.PackageCandidates.Types
 import Distribution.Server.Framework.MemSize
+import Distribution.Server.Packages.Acid ()
 import Distribution.Server.Packages.Types
 
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
@@ -27,6 +32,8 @@ data CandidatePackages = CandidatePackages {
 data CandidatePackages_v0 = CandidatePackages_v0 {
     candidateList_v0 :: !(PackageIndex.PackageIndex CandPkgInfo)
   } deriving (Show, Eq)
+
+deriveSafeCopy 0 'base ''CandPkgInfo
 
 deriveSafeCopy 0 'base ''CandidatePackages_v0
 
