@@ -7,6 +7,7 @@ module Distribution.Server.Features.PreferredVersions.Backup
 import Distribution.Server.Framework.BackupRestore
 import Distribution.Server.Framework.BackupDump
 import Distribution.Server.Features.PreferredVersions.State
+import Distribution.Server.Features.PreferredVersions.Types (sumRange)
 import Data.Version (Version(..), showVersion)
 import Distribution.Text (display, simpleParse)
 import Distribution.Package (PackageName)
@@ -50,10 +51,10 @@ importPreferredCSV st pkg ( _version
                           : (match "deprecatedVersions" -> Just deprecated)
                           : (optionalSumRange           -> _)
                           ) = do
-  let info = PreferredInfo { unused_preferredRanges    = ranges
-                           , deprecatedVersions = deprecated
-                           , unused_sumRange    = Nothing
-                           }
+  let info = StoredPreferredInfo { unused_preferredRanges    = ranges
+                                 , deprecatedVersions = deprecated
+                                 , unused_sumRange    = Nothing
+                                 }
   return st { preferredMap = Map.insert pkg info (preferredMap st) }
 importPreferredCSV _ _ _ = fail "Failed to read preferred.csv"
 
@@ -91,13 +92,13 @@ backupPreferredVersions (PreferredVersions preferredMap deprecatedMap _) =
      map backupPreferredInfo (Map.toList preferredMap)
   ++ map backupDeprecated (Map.toList deprecatedMap)
 
-backupPreferredInfo :: (PackageName, PreferredInfo) -> BackupEntry
-backupPreferredInfo (name, prefinfo@PreferredInfo {..}) =
+backupPreferredInfo :: (PackageName, StoredPreferredInfo) -> BackupEntry
+backupPreferredInfo (name, prefinfo@StoredPreferredInfo {..}) =
     csvToBackup (pkgPath name "preferred.csv") $ [
         [showVersion versionCSV]
       , "preferredRanges" : map display unused_preferredRanges
       , "deprecatedVersions" : map display deprecatedVersions
-      ] ++ case sumRange prefinfo of
+      ] ++ case sumRange (fromStoredPreferredInfo prefinfo) of
              Nothing           -> []
              Just versionRange -> [["sumRange", display versionRange]]
   where
