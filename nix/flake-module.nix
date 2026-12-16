@@ -23,13 +23,75 @@
           inherit hash;
         };
       };
+
+    # The files the Haskell build needs. Only these go into the build, so that
+    # changes to nix/, flake.nix, etc. don't trigger a rebuild.
+    projectFiles = let
+      haskell = f: lib.hasSuffix ".hs" f.name;
+    in lib.fileset.unions [
+      ../cabal.project
+      ../hackage-server.cabal
+      ../LICENSE
+      (lib.fileset.fileFilter haskell ../src)
+      (lib.fileset.fileFilter haskell ../exes)
+      (lib.fileset.fileFilter haskell ../benchmarks)
+      ../tests # includes .hs, golden files, test tarballs, etc.
+      ../datafiles
+      ../libstemmer_c
+      ../src/Distribution/Server/Util/NLP/LICENSE
+    ];
   in
   {
-    checks = lib.optionalAttrs pkgs.stdenv.isLinux {
+    checks = {
+      # Runs `fix-whitespace --check`, which reads `fix-whitespace.yaml` for
+      # which files to check. To fix what it reports, run
+      # `nix run .#fix-whitespace`.
+      #
+      # Its source is the build's files plus the other tracked files the yaml
+      # covers, as a file set, so never untracked ones such as `dist-newstyle`.
+      whitespace = let
+        src = lib.fileset.toSource {
+          root = ../.;
+          fileset = lib.fileset.unions [
+            projectFiles
+            ../fix-whitespace.yaml
+            ../.authorspellings
+            ../.dockerignore
+            ../.gitignore
+            ../README.md
+            ../cabal.haskell-ci
+            ../old-hackage-download.sh
+            ../old-hackage-import.sh
+            ../rundocs.sh
+            ../.github
+            ../docs
+            ../example-keys
+          ];
+        };
+      in pkgs.runCommand "hackage-server-whitespace" {
+        nativeBuildInputs = [ pkgs.haskellPackages.fix-whitespace ];
+      } ''
+        cd ${src}
+        fix-whitespace --check
+        touch $out
+      '';
+    } // lib.optionalAttrs pkgs.stdenv.isLinux {
       nixos-test = import ./test.nix {
         hackage-server = config.packages.hackage-server;
         inherit pkgs;
       };
+    };
+
+    # Fixes what the `whitespace` check reports, in place: runs
+    # `fix-whitespace` at the top of the working tree. Unlike the check, this
+    # also fixes untracked files that `fix-whitespace.yaml` covers.
+    apps.fix-whitespace.program = pkgs.writeShellApplication {
+      name = "hackage-server-fix-whitespace";
+      runtimeInputs = [ pkgs.git pkgs.haskellPackages.fix-whitespace ];
+      text = ''
+        cd "$(git rev-parse --show-toplevel)"
+        fix-whitespace
+      '';
     };
 
     apps.default.program = pkgs.writeShellApplication {
@@ -65,24 +127,9 @@
 
     haskellProjects.default = {
       inherit basePackages;
-      # Only include files relevant to the Haskell build so that
-      # changes to nix/, flake.nix, etc. don't trigger a rebuild.
       projectRoot = lib.fileset.toSource {
         root = ../.;
-        fileset = let
-          haskell = f: lib.hasSuffix ".hs" f.name;
-        in lib.fileset.unions [
-          ../cabal.project
-          ../hackage-server.cabal
-          ../LICENSE
-          (lib.fileset.fileFilter haskell ../src)
-          (lib.fileset.fileFilter haskell ../exes)
-          (lib.fileset.fileFilter haskell ../benchmarks)
-          ../tests # includes .hs, golden files, test tarballs, etc.
-          ../datafiles
-          ../libstemmer_c
-          ../src/Distribution/Server/Util/NLP/LICENSE
-        ];
+        fileset = projectFiles;
       };
       settings = {
         hackage-server.check = false;
