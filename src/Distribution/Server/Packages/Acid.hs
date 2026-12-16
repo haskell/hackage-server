@@ -25,22 +25,28 @@ import qualified Data.Vector    as Vec
 
 data PkgInfo_v2 = PkgInfo_v2 {
     v2_pkgInfoId            :: !PackageIdentifier,
-    v2_pkgMetadataRevisions :: !(Vec.Vector (CabalFileText, UploadInfo)),
-    v2_pkgTarballRevisions  :: !(Vec.Vector (PkgTarball, UploadInfo))
+    v2_pkgMetadataRevisions :: !(Vec.Vector (CabalFileText, OldUploadInfo)),
+    v2_pkgTarballRevisions  :: !(Vec.Vector (PkgTarball, OldUploadInfo))
 }
 
 data PkgInfo_v1 = PkgInfo_v1 {
     v1_pkgInfoId     :: !PackageIdentifier,
     v1_pkgData       :: !CabalFileText,
-    v1_pkgTarball    :: ![(PkgTarball, UploadInfo)],
-    v1_pkgDataOld    :: ![(CabalFileText, UploadInfo)],
-    v1_pkgUploadData :: !UploadInfo
+    v1_pkgTarball    :: ![(PkgTarball, OldUploadInfo)],
+    v1_pkgDataOld    :: ![(CabalFileText, OldUploadInfo)],
+    v1_pkgUploadData :: !OldUploadInfo
 }
 
 data PkgInfo_v0 = PkgInfo_v0  !PackageIdentifier_v0 !CabalFileText
                               ![(PkgTarball_v0, UploadInfo_v0)]
                               ![(CabalFileText, UploadInfo_v0)]
                               !UploadInfo_v0
+
+-- | How upload info appears in old stored forms of 'PkgInfo'.
+type OldUploadInfo = (UTCTime, UserId)
+
+fromOldUploadInfo :: OldUploadInfo -> UploadInfo
+fromOldUploadInfo (time, user) = UploadInfo time user
 
 type UploadInfo_v0 = (UTCTime_v0, UserId_v0)
 
@@ -59,6 +65,7 @@ instance Serialize UTCTime_v0 where
 instance Serialize UserId_v0 where
   put (UserId_v0 x) = Serialize.put x
   get = UserId_v0 <$> Serialize.get
+
 
 instance SafeCopy  PkgInfo_v0 where
     getCopy = contain Serialize.get
@@ -113,10 +120,19 @@ instance Migrate PkgInfo where
         -- We'll sort by upload time, in case there have been any new
         -- revisions added in the meantime.
         pkgMetadataRevisions = Vec.fromList
-                             $ sortBy (comparing (fst.snd))
+                             $ sortBy (comparing (uploadInfoTime . snd))
+                             $ map (fmap fromOldUploadInfo)
                              $ Vec.toList v2_pkgMetadataRevisions,
-        pkgTarballRevisions  = v2_pkgTarballRevisions
+        pkgTarballRevisions  = fmap (fmap fromOldUploadInfo) v2_pkgTarballRevisions
       }
+
+-- | Encoded exactly as the 'OldUploadInfo' tuple it replaced (safecopy's
+-- pair instance: version 0, then each field), so stored state and event logs
+-- are unchanged.
+instance SafeCopy UploadInfo where
+    getCopy = contain $ UploadInfo <$> safeGet <*> safeGet
+    putCopy (UploadInfo time user) = contain $ safePut time >> safePut user
+    errorTypeName _ = "UploadInfo"
 
 deriveSafeCopy 4 'extension ''PkgInfo
 

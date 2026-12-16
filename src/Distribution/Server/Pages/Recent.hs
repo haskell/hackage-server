@@ -37,11 +37,11 @@ import Distribution.Server.Util.Paging (PaginatedConfiguration(..), hasNext,
 
 -- | The users that 'recentPage' and 'recentFeed' show.
 recentUserIds :: PaginatedConfiguration -> [PkgInfo] -> [UserId]
-recentUserIds conf = map (snd . pkgOriginalUploadInfo) . paginate conf
+recentUserIds conf = map pkgOriginalUploadUser . paginate conf
 
 -- | The users that 'revisionsPage' and 'recentRevisionsFeed' show.
 revisionsUserIds :: PaginatedConfiguration -> [PkgInfo] -> [UserId]
-revisionsUserIds conf = map (snd . pkgLatestUploadInfo) . paginate conf
+revisionsUserIds conf = map pkgLatestUploadUser . paginate conf
 
 -- | Takes a list of package info, in reverse order by timestamp.
 
@@ -151,7 +151,7 @@ makeRow userIdToName pkginfo =
     nbsp = XHtml.primHtmlChar "nbsp"
     user = userIdToName userId
 
-    (time, userId) = pkgOriginalUploadInfo pkginfo
+    UploadInfo time userId = pkgOriginalUploadInfo pkginfo
     pkgid = pkgInfoId pkginfo
 
 makeRevisionRow :: (UserId -> UserName) -> PkgInfo -> Html
@@ -167,7 +167,7 @@ makeRevisionRow userIdToName pkginfo =
     nbsp = XHtml.primHtmlChar "nbsp"
     user = userIdToName userId
 
-    (time, userId) = pkgLatestUploadInfo pkginfo
+    UploadInfo time userId = pkgLatestUploadInfo pkginfo
     pkgid = pkgInfoId pkginfo
     revno = "-r" ++ show (pkgNumRevisions pkginfo - 1)
     revlabel = [XHtml.toHtml (display pkgid), XHtml.toHtml revno]
@@ -210,7 +210,7 @@ recentFeed conf userIdToName hostURI now pkgs = RSS
     (start,end) = pageIndexRange conf
     desc = "Showing " ++ show start ++ " - " ++ show end ++ " most recent additions to Hackage, the Haskell package database."
     pkgList = paginate conf pkgs
-    updated = maybe now (fst . pkgOriginalUploadInfo) (listToMaybe pkgList)
+    updated = maybe now pkgOriginalUploadTime (listToMaybe pkgList)
 
 recentRevisionsFeed :: PaginatedConfiguration -> (UserId -> UserName) -> URI -> UTCTime -> [PkgInfo] -> RSS
 recentRevisionsFeed conf userIdToName hostURI now pkgs = RSS
@@ -223,7 +223,7 @@ recentRevisionsFeed conf userIdToName hostURI now pkgs = RSS
     (start, end) = pageIndexRange conf
     desc = "Showing " ++ show start ++ " - " ++ show end ++ " most recent revisions to cabal metadata in Hackage, the Haskell package database."
     pkgList = paginate conf pkgs
-    updated = maybe now (fst . pkgOriginalUploadInfo) (listToMaybe pkgList)
+    updated = maybe now pkgOriginalUploadTime (listToMaybe pkgList)
 
 channel :: UTCTime -> [RSS.ChannelElem]
 channel updated =
@@ -248,12 +248,12 @@ releaseItem userIdToName hostURI pkgInfo =
   where
     uri   = hostURI { uriPath = packageURL pkgId }
     title = display (packageName pkgId) ++ " " ++ display (packageVersion pkgId)
-    body  = fromShortText $ synopsis (packageDescription (pkgDesc pkgInfo))
+    body  = fromShortText $ synopsis $ packageDescription $ pkgDesc $ pkgLatestRevision pkgInfo
     desc  = "<i>Added by " ++ display user ++ ", " ++ showTime time ++ ".</i>"
          ++ if null body then "" else "<p>" ++ body ++ "</p>"
     user = userIdToName userId
 
-    (time, userId) = pkgOriginalUploadInfo pkgInfo
+    UploadInfo time userId = pkgOriginalUploadInfo pkgInfo
     pkgId = pkgInfoId pkgInfo
 
 revisionItem :: (UserId -> UserName) -> URI -> PkgInfo -> [RSS.ItemElem]
@@ -274,5 +274,5 @@ revisionItem userIdToName hostURI pkgInfo =
     user = userIdToName userId
     revision = pkgNumRevisions pkgInfo - 1
 
-    (time, userId) = pkgLatestUploadInfo pkgInfo
+    UploadInfo time userId = pkgLatestUploadInfo pkgInfo
     pkgId = pkgInfoId pkgInfo

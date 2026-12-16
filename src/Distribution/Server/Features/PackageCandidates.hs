@@ -271,7 +271,7 @@ candidatesFeature ServerEnv{serverBlobStore = store}
 
         let latestTarballs = [ (p, tarball, time, uploader)
                              | p <- pkgs
-                             , (tarball, (time, uploader), _) <- maybeToList $ pkgLatestTarball $ candPkgInfo p
+                             , (tarball, UploadInfo time uploader, _) <- maybeToList $ pkgLatestTarball $ candPkgInfo p
                              ]
         users  <- queryLookupUserIds [ uploader | (_, _, _, uploader) <- latestTarballs ]
         let lupUserName uid = (uid, fmap Users.userName (Map.lookup uid users))
@@ -363,7 +363,7 @@ candidatesFeature ServerEnv{serverBlobStore = store}
       case pkgLatestTarball (candPkgInfo pkg) of
         Nothing -> errNotFound "Tarball not found"
                      [MText "No tarball exists for this package version."]
-        Just (tarball, (uploadtime, _uid), _revNo) -> do
+        Just (tarball, UploadInfo uploadtime _uid, _revNo) -> do
           let blobId = blobInfoId $ pkgTarballGz tarball
           cacheControl [Public, NoTransform, maxAgeMinutes 10]
                        (BlobStorage.blobETag blobId)
@@ -376,9 +376,7 @@ candidatesFeature ServerEnv{serverBlobStore = store}
     serveCandidateCabal dpath = do
       pkg <- packageInPath dpath >>= lookupCandidateId
       guard (lookup "cabal" dpath == Just (display $ packageName pkg))
-      let (fileRev, (utime, _uid)) = pkgLatestRevision (candPkgInfo pkg)
-          cabalfile = Resource.CabalFile (BS.fromStrict (cabalFileByteString fileRev)) utime
-      return $ toResponse cabalfile
+      return $ toResponse $ toCabalResource $ pkgLatestRevision $ candPkgInfo pkg
 
     uploadCandidate :: (PackageId -> Bool) -> ServerPartE CandPkgInfo
     uploadCandidate isRight = do
@@ -391,7 +389,7 @@ candidatesFeature ServerEnv{serverBlobStore = store}
         let (UploadResult pkg pkgStr _) = uresult
             pkgid      = packageId pkg
             cabalfile  = CabalFileText $ BS.toStrict pkgStr
-            uploadinfo = (now, uid)
+            uploadinfo = UploadInfo now uid
             candidate = CandPkgInfo {
                 candPkgInfo = PkgInfo {
                     pkgInfoId     = pkgid,
@@ -449,11 +447,11 @@ candidatesFeature ServerEnv{serverBlobStore = store}
         Nothing -> do
           -- run filters
           let pkgInfo = candPkgInfo candidate
-              uresult = UploadResult (pkgDesc pkgInfo)
+              uresult = UploadResult (pkgDesc $ pkgLatestRevision pkgInfo)
                                      (BS.fromStrict (cabalFileByteString (pkgLatestCabalFileText pkgInfo)))
                                      (candWarnings candidate)
           time <- liftIO getCurrentTime
-          let uploadInfo = (time, uid)
+          let uploadInfo = UploadInfo time uid
               getTarball (tarball, _uploadInfo, _revNo) = tarball
           success <- updateAddPackage (packageId candidate)
                                       (pkgLatestCabalFileText pkgInfo)

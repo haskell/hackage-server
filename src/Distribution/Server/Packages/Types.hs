@@ -34,11 +34,12 @@ import Distribution.PackageDescription
          ( GenericPackageDescription(..))
 import Distribution.PackageDescription.Parsec
          ( parseGenericPackageDescription, runParseResult )
+import qualified Distribution.Server.Framework.ResponseContentTypes as Resource
 
 import Data.Aeson (ToJSON)
 import Data.Serialize (Serialize)
 import Data.ByteString (StrictByteString)
-import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy (LazyByteString, fromStrict)
 import Data.Time.Clock (UTCTime(..))
 import Data.SafeCopy
 import qualified Data.ByteString.Lazy as BS.L
@@ -76,6 +77,7 @@ data PkgInfo = PkgInfo {
 
 } deriving (Eq, Show)
 
+
 data BlobInfo = BlobInfo {
     blobInfoId         :: !BlobId,
     blobInfoLength     :: !Int,
@@ -103,13 +105,28 @@ data PkgTarball_v1 = PkgTarball_v1 {
 
 data PkgTarball_v0 = PkgTarball_v0 !BlobId_v0 !BlobId_v0
 
-type UploadInfo = (UTCTime, UserId)
+-- | When and by whom something was uploaded.
+data UploadInfo = UploadInfo
+  { uploadInfoTime :: !UTCTime
+  , uploadInfoUser :: !UserId
+  }
+  deriving (Eq, Ord, Show)
+
+data MetadataRevision = MetadataRevision
+  { metaRevCabalFile :: CabalFileText
+  , metaRevUploadInfo :: UploadInfo
+  }
+  deriving stock Show
+
 {-------------------------------------------------------------------------------
   MemCopy instances
 -------------------------------------------------------------------------------}
 
 instance MemSize PkgInfo where
     memSize (PkgInfo a b c) = memSize3 a b c
+
+instance MemSize UploadInfo where
+    memSize (UploadInfo a b) = memSize2 a b
 
 instance MemSize PkgTarball where
     memSize (PkgTarball a b)     = memSize2 a b
@@ -154,23 +171,25 @@ instance SafeCopy TarballRevIx where
 cabalFileString :: CabalFileText -> String
 cabalFileString = unpackUTF8Strict . cabalFileByteString
 
-pkgOriginalRevision :: PkgInfo -> (CabalFileText, UploadInfo)
-pkgOriginalRevision = Vec.head . pkgMetadataRevisions
+pkgOriginalRevision :: PkgInfo -> MetadataRevision
+pkgOriginalRevision = toMetadataRevision . Vec.head . pkgMetadataRevisions
 
 pkgOriginalUploadInfo :: PkgInfo -> UploadInfo
-pkgOriginalUploadInfo = snd . pkgOriginalRevision
+pkgOriginalUploadInfo = metaRevUploadInfo . pkgOriginalRevision
 
 pkgOriginalUploadTime :: PkgInfo -> UTCTime
-pkgOriginalUploadTime = fst . pkgOriginalUploadInfo
+pkgOriginalUploadTime = uploadInfoTime . pkgOriginalUploadInfo
 
 pkgOriginalUploadUser :: PkgInfo -> UserId
-pkgOriginalUploadUser = snd . pkgOriginalUploadInfo
+pkgOriginalUploadUser = uploadInfoUser . pkgOriginalUploadInfo
 
-pkgLatestRevision :: PkgInfo -> (CabalFileText, UploadInfo)
-pkgLatestRevision = Vec.last . pkgMetadataRevisions
+pkgLatestRevision :: PkgInfo -> MetadataRevision
+pkgLatestRevision = toMetadataRevision . Vec.last . pkgMetadataRevisions
 
-pkgSpecificRevision :: PkgInfo -> MetadataRevIx -> Maybe (CabalFileText, UploadInfo)
-pkgSpecificRevision pkg (MetadataRevIx revno) = pkgMetadataRevisions pkg Vec.!? revno
+pkgSpecificRevision :: PkgInfo -> MetadataRevIx -> Maybe MetadataRevision
+pkgSpecificRevision pkg (MetadataRevIx revno)
+  = fmap toMetadataRevision
+  $ pkgMetadataRevisions pkg Vec.!? revno
 
 pkgAllRevisionsCabalFiles :: PkgInfo -> [CabalFileText]
 pkgAllRevisionsCabalFiles = fmap fst . Vec.toList . pkgMetadataRevisions
@@ -185,16 +204,16 @@ pkgAllRevisionsUploadInfos :: PkgInfo -> [UploadInfo]
 pkgAllRevisionsUploadInfos = fmap snd . Vec.toList . pkgMetadataRevisions
 
 pkgLatestCabalFileText :: PkgInfo -> CabalFileText
-pkgLatestCabalFileText = fst . pkgLatestRevision
+pkgLatestCabalFileText = metaRevCabalFile . pkgLatestRevision
 
 pkgLatestUploadInfo :: PkgInfo -> UploadInfo
-pkgLatestUploadInfo = snd . pkgLatestRevision
+pkgLatestUploadInfo = metaRevUploadInfo . pkgLatestRevision
 
 pkgLatestUploadTime :: PkgInfo -> UTCTime
-pkgLatestUploadTime = fst . pkgLatestUploadInfo
+pkgLatestUploadTime = uploadInfoTime . pkgLatestUploadInfo
 
 pkgLatestUploadUser :: PkgInfo -> UserId
-pkgLatestUploadUser = snd . pkgLatestUploadInfo
+pkgLatestUploadUser = uploadInfoUser . pkgLatestUploadInfo
 
 pkgNumRevisions :: PkgInfo -> Int
 pkgNumRevisions = Vec.length . pkgMetadataRevisions
@@ -213,33 +232,37 @@ pkgLatestTarball :: PkgInfo -> Maybe (PkgTarball, UploadInfo, Int)
 pkgLatestTarball pkginfo =
    if Vec.null tarballs
      then Nothing
-     else let (tarball, uploadInfo) = Vec.last tarballs
-          in Just (tarball, uploadInfo, Vec.length tarballs - 1)
+     else let (tarball, ui) = Vec.last tarballs
+          in Just (tarball, ui, Vec.length tarballs - 1)
   where
     tarballs = pkgTarballRevisions pkginfo
 
 -- | The information held in a parsed .cabal file (used by cabal-install)
-pkgDesc :: PkgInfo -> GenericPackageDescription
-pkgDesc pkgInfo =
-    case runParseResult $ parseGenericPackageDescription $
-         cabalFileByteString $ fst $
-         pkgLatestRevision pkgInfo of
-      -- We only make PkgInfos with parsable pkgDatas, so if it
-      -- doesn't parse then something has gone wrong.
-      (_, Left (_,es)) -> error ("Internal error: " ++ show es)
-      (_, Right x)     -> x
+pkgDesc :: MetadataRevision -> GenericPackageDescription
+pkgDesc = either (error . mappend "Internal error: ") id . pkgDescImpl
 
 -- | The information held in a parsed .cabal file, with nicer failure
-pkgDescMaybe :: PkgInfo -> Maybe GenericPackageDescription
-pkgDescMaybe pkgInfo =
+pkgDescMaybe :: MetadataRevision -> Maybe GenericPackageDescription
+pkgDescMaybe = either (const Nothing) Just . pkgDescImpl
+
+
+-- | The information held in a parsed .cabal file, with nicer failure
+pkgDescImpl :: MetadataRevision -> Either String GenericPackageDescription
+pkgDescImpl rev =
     case runParseResult $ parseGenericPackageDescription $
-         cabalFileByteString $ fst $
-         pkgLatestRevision pkgInfo of
+         cabalFileByteString $ metaRevCabalFile rev of
       -- We only make PkgInfos with parsable pkgDatas, so if it
       -- doesn't parse then something has gone wrong.
-      (_, Left (_, _es)) -> Nothing
-      (_, Right x)     -> Just x
+      (_, Left (_, es)) -> Left $ show es
+      (_, Right x)     -> Right x
 
+
+toCabalResource :: MetadataRevision -> Resource.CabalFile
+toCabalResource (MetadataRevision fileRev ui) =
+  Resource.CabalFile (fromStrict $ cabalFileByteString fileRev) $ uploadInfoTime ui
+
+toMetadataRevision :: (CabalFileText, UploadInfo) -> MetadataRevision
+toMetadataRevision = uncurry MetadataRevision
 
 blobInfoFromBS :: BlobId -> LazyByteString -> BlobInfo
 blobInfoFromBS blobId bs = BlobInfo {

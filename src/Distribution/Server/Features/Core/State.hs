@@ -99,7 +99,7 @@ addPackage pkgid cabalfile uploadinfo mtarball =
 addPackage2 :: PackageId -> CabalFileText -> UploadInfo -> UserName
             -> Maybe PkgTarball
             -> Update PackagesState (Maybe PkgInfo)
-addPackage2 pkgid cabalfile uploadinfo@(timestamp, uid) username mtarball = do
+addPackage2 pkgid cabalfile uploadinfo@(UploadInfo timestamp uid) username mtarball = do
     PackagesState pkgindex updatelog <- State.get
     case PackageIndex.lookupPackageId pkgindex pkgid of
       Just _  -> return Nothing
@@ -113,7 +113,7 @@ addPackage2 pkgid cabalfile uploadinfo@(timestamp, uid) username mtarball = do
 
 -- current transaction (takes tar index entries as well)
 addPackage3 :: PkgInfo -> UploadInfo -> UserName -> [TarIndexEntry] -> Update PackagesState Bool
-addPackage3 !pkginfo (timestamp,uid) username entries = do
+addPackage3 !pkginfo (UploadInfo timestamp uid) username entries = do
     PackagesState pkgindex updatelog <- State.get
     case PackageIndex.lookupPackageId pkgindex (pkgInfoId pkginfo) of
       Just _  -> return False
@@ -154,7 +154,7 @@ addPackageRevision pkgid cabalfile uploadinfo =
 
 addPackageRevision2 :: PackageId -> CabalFileText -> UploadInfo -> UserName
                     -> Update PackagesState (Maybe PkgInfo, PkgInfo)
-addPackageRevision2 pkgid cabalfile uploadinfo@(timestamp, uid) username = do
+addPackageRevision2 pkgid cabalfile uploadinfo@(UploadInfo timestamp uid) username = do
     PackagesState pkgindex updatelog <- State.get
     case PackageIndex.lookupPackageId pkgindex pkgid of
       Just pkginfo -> do
@@ -193,20 +193,20 @@ setPackageUploader :: PackageId -> UserId
                    -> Update PackagesState (Maybe (PkgInfo, PkgInfo))
 setPackageUploader pkgid uid =
     alterPackage pkgid $ \pkginfo ->
-      let (cabalfile, (time, _uid)) = pkgLatestRevision pkginfo in
+      let MetadataRevision cabalfile (UploadInfo time _uid) = pkgLatestRevision pkginfo in
       pkginfo {
         pkgMetadataRevisions = Vec.init (pkgMetadataRevisions pkginfo)
-                               `Vec.snoc` (cabalfile, (time, uid))
+                               `Vec.snoc` (cabalfile, UploadInfo time uid)
       }
 
 setPackageUploadTime :: PackageId -> UTCTime
                      -> Update PackagesState (Maybe (PkgInfo, PkgInfo))
 setPackageUploadTime pkgid time =
     alterPackage pkgid $ \pkginfo ->
-      let (cabalfile, (_time, uid)) = pkgLatestRevision pkginfo in
+      let MetadataRevision cabalfile (UploadInfo _time uid) = pkgLatestRevision pkginfo in
       pkginfo {
         pkgMetadataRevisions = Vec.init (pkgMetadataRevisions pkginfo)
-                               `Vec.snoc` (cabalfile, (time, uid))
+                               `Vec.snoc` (cabalfile, UploadInfo time uid)
       }
 
 updatePackageInfo :: PackageId -> PkgInfo -> Update PackagesState ()
@@ -283,11 +283,11 @@ initialUpdateLog oldExtras users pkgs =
         pkgId = pkgInfoId pkgInfo
 
     entryCabal :: PackageId -> (MetadataRevIx, (a, UploadInfo)) -> TarIndexEntry
-    entryCabal pkgId (revNo, (_cabalFile, (timestamp, uid))) =
+    entryCabal pkgId (revNo, (_cabalFile, UploadInfo timestamp uid)) =
         CabalFileEntry pkgId revNo timestamp uid (uidToName uid)
 
     entryTUF :: PackageId -> (TarballRevIx, (a, UploadInfo)) -> TarIndexEntry
-    entryTUF pkgId (revNo, (_tarball, (timestamp, _uid))) =
+    entryTUF pkgId (revNo, (_tarball, UploadInfo timestamp _uid)) =
         MetadataEntry pkgId revNo timestamp
 
     uidToName :: UserId -> UserName
