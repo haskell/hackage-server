@@ -170,7 +170,7 @@ accumTotalDownloads pkgName (OnDiskPerPkg perPkg) =
 
 -- | Fold a day's downloads into the historical statistics.
 --
--- The name of packages whose statistics changed is also returned, 
+-- The name of packages whose statistics changed is also returned,
 -- so that only those need writing out.
 updateHistory :: InMemStats -> OnDiskStats -> (OnDiskStats, [PackageName])
 updateHistory (InMemStats day perPkg) (OnDiskStats (NCM _ m)) =

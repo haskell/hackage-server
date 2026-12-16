@@ -12,10 +12,10 @@ $hackagePageHeader()$
 
 <h2>Adding a analytics pixel to <a href="/package/$pkgname$">$pkgname$</a></h2>
 
-<p> 
-  Configure an analytics pixel to be automatically loaded on your package’s page on Hackage. 
+<p>
+  Configure an analytics pixel to be automatically loaded on your package’s page on Hackage.
   You’ll need an image URL from any external analytics provider. This can be used to
-   surface information about web traffic to your package including geographic 
+   surface information about web traffic to your package including geographic
   distribution, version distribution, and companies.
 </p>
 

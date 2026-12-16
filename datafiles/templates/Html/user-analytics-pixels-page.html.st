@@ -12,19 +12,19 @@ $hackagePageHeader()$
 
 <h2>Create a analytics pixel</h2>
 
-<p> 
-  Configure an analytics pixel to be automatically loaded on your package’s page on Hackage. 
+<p>
+  Configure an analytics pixel to be automatically loaded on your package’s page on Hackage.
   You’ll need an image URL from any external analytics provider. This can be used to
-  surface information about web traffic to your package including geographic 
+  surface information about web traffic to your package including geographic
   distribution, version distribution, and companies.
 </p>
 
 <form method="POST" class="box" action="/user/$username$/analytics-pixels">
-    <p>    
+    <p>
         <label for="package">Package</label>
         <select name="package">
         $pkgs:{pkg|
-            <option value="$pkg$">$pkg$</option>      
+            <option value="$pkg$">$pkg$</option>
         }; separator=""$
         </select>
     </p>

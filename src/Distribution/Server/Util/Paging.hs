@@ -1,6 +1,6 @@
 {-# LANGUAGE NamedFieldPuns #-}
 
-module Distribution.Server.Util.Paging 
+module Distribution.Server.Util.Paging
 (
   totalPages,
   createConf,
@@ -21,7 +21,7 @@ where
 import Text.XHtml (URL)
 import Data.List (genericTake, genericDrop, genericLength)
 
--- This could be better designed, perhaps turning PaginatedConfiguration into a 
+-- This could be better designed, perhaps turning PaginatedConfiguration into a
 -- function that returns the paging info and the paged data
 data PaginatedConfiguration = PaginatedConfiguration
   { currPage :: Int,
@@ -31,7 +31,7 @@ data PaginatedConfiguration = PaginatedConfiguration
 
 -- Assumes pageSize isn't 0, not the best design
 totalPages :: PaginatedConfiguration -> Int
-totalPages PaginatedConfiguration {pageSize, totalAmount} = 
+totalPages PaginatedConfiguration {pageSize, totalAmount} =
     case totalAmount `quotRem` pageSize of
       (x,r)
         | r == 0 -> x
@@ -72,17 +72,17 @@ nextURL :: URL -> PaginatedConfiguration -> Maybe URL
 nextURL base conf@PaginatedConfiguration {currPage}
   |  page > totalPages conf = Nothing
   | otherwise = Just $ toURL base conf{currPage = page}
-  where page = succ currPage 
+  where page = succ currPage
 
 prevURL :: URL -> PaginatedConfiguration -> Maybe URL
 prevURL base conf@PaginatedConfiguration {currPage}
   | page < 1 = Nothing
   | otherwise = Just $ toURL base conf{currPage=page}
-  where page = pred currPage 
+  where page = pred currPage
 
 
 pagingInfo :: PaginatedConfiguration -> String
-pagingInfo pc@PaginatedConfiguration{totalAmount} = "Showing " ++ show start ++ " to " 
+pagingInfo pc@PaginatedConfiguration{totalAmount} = "Showing " ++ show start ++ " to "
   ++ show end ++ " of " ++ show totalAmount ++ endingText
   where (start, end) = pageIndexRange pc
         endingText = if pageAmount > 0 then " entries" else " entry"

@@ -263,7 +263,7 @@ const createPrevNext = (prevNextNum, hasLink, txt) => {
       changePage(prevNextNum);
     });
   }
-  
+
   el.appendChild(d.createTextNode(txt));
   return el;
 };
@@ -311,7 +311,7 @@ const createPaginator = () => {
     pag.appendChild(createPageLink(maxPage));
   }
   const isNowOnLastPage = state.page === maxPage;
-  
+
   pag.appendChild(createPrevNext(state.page + 1, !isNowOnLastPage, "Next"));
 
   return pag;

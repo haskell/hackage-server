@@ -19,7 +19,7 @@ If you have the Nix package manager installed, you can build and run `hackage-se
 
     'state' state-dir already exists
     hackage-server: Ready! Point your browser at http://127.0.0.1:8080
-    
+
 If the required `state` directory does not already exist, `nix run` will create and initialize it.
 
 The `flake.nix` is implemented with [`srid/haskell-flake`](https://github.com/srid/haskell-flake).
@@ -29,7 +29,7 @@ Alternatively, open the [`nix develop`](https://nixos.org/manual/nix/stable/comm
     $ nix develop
 
     (in develop shell)
-    
+
     # if state directory does not already exist
     $ cabal v2-run -- hackage-server init --static-dir=datafiles --state-dir=state
 

@@ -118,7 +118,7 @@ expectCompressedTarball = do
       Just actual
         | actual == "application/x-tar"
         , contentEncoding == Just "gzip" -> consumeRequestBody
-        | actual == "application/gzip" || actual == "application/x-gzip" 
+        | actual == "application/gzip" || actual == "application/x-gzip"
         , contentEncoding == Nothing     -> consumeRequestBody
       _                                  -> errExpectedTarball
   where

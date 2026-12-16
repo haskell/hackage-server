@@ -79,7 +79,7 @@ recentPackagesFeature _
 
     getRecentPackages :: MonadIO m => m [PkgInfo]
     getRecentPackages = recentPackageVersionsUploads <$> readAsyncCache cacheRecent
-    
+
     getRecentRevisions :: MonadIO m => m [PkgInfo]
     getRecentRevisions = recentPackageVersionsRevisions <$> readAsyncCache cacheRecent
 
