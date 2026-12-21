@@ -1,4 +1,4 @@
-{-# LANGUAGE DeriveDataTypeable, TemplateHaskell #-}
+{-# LANGUAGE DeriveDataTypeable #-}
 -----------------------------------------------------------------------------
 -- |
 -- Module      :  Distribution.Server.Features.Check.Types
@@ -15,8 +15,6 @@ import Distribution.Server.Framework.MemSize
 
 import Distribution.Package
          ( PackageIdentifier(..), Package(..) )
-
-import Data.SafeCopy
 
 
 ------------------------------------------------------
@@ -37,8 +35,6 @@ data CandPkgInfo = CandPkgInfo {
 
 candInfoId :: CandPkgInfo -> PackageIdentifier
 candInfoId = pkgInfoId . candPkgInfo
-
-deriveSafeCopy 0 'base ''CandPkgInfo
 
 instance Package CandPkgInfo where packageId = candInfoId
 

@@ -37,7 +37,7 @@ import Distribution.Server.Framework.Hook (newHook)
 import Distribution.Server.Framework.MemState (newMemStateWHNF)
 import Distribution.Server.Framework.ServerEnv (ServerEnv(..))
 import Distribution.Server.Packages.PackageIndex as PackageIndex
-import Distribution.Server.Packages.Types (CabalFileText(..), PkgInfo(..))
+import Distribution.Server.Packages.Types (CabalFileText(..), PkgInfo(..), UploadInfo(..))
 import Distribution.Server.Framework.Templating
 import Distribution.Server.Users.Types
   ( PasswdHash(..)
@@ -341,19 +341,18 @@ getNotificationEmailsTests =
             { notifyPackageInfo =
                 PkgInfo
                   { pkgInfoId = PackageIdentifier "base" (mkVersion [4, 18, 0, 0])
-                  , pkgMetadataRevisions = Vector.singleton (CabalFileText "", (timestamp, userActor))
+                  , pkgMetadataRevisions = Vector.singleton (CabalFileText "", UploadInfo timestamp userActor)
                   , pkgTarballRevisions = mempty
                   }
             }
     , testGolden "Render NotifyNewRevision" "getNotificationEmails-NotifyNewRevision.golden" $ do
-        let mkRev rev = (CabalFileText "", (rev, userActor))
-            rev0 = (0 * Time.nominalDay) `Time.addUTCTime` timestamp
+        let rev0 = (0 * Time.nominalDay) `Time.addUTCTime` timestamp
             rev1 = (1 * Time.nominalDay) `Time.addUTCTime` timestamp
             rev2 = (2 * Time.nominalDay) `Time.addUTCTime` timestamp
         fmap renderMail . getNotificationEmailMocked userWatcher $
           NotifyNewRevision
             { notifyPackageId = PackageIdentifier "base" (mkVersion [4, 18, 0, 0])
-            , notifyRevisions = map (, userActor) [rev1, rev2]
+            , notifyRevisions = map (flip UploadInfo userActor) [rev1, rev2]
             }
     , testGolden "Render NotifyMaintainerUpdate-MaintainerAdded" "getNotificationEmails-NotifyMaintainerUpdate-MaintainerAdded.golden" $
         fmap renderMail . getNotificationEmailMocked userWatcher $
@@ -434,7 +433,7 @@ getNotificationEmailsTests =
           getNotificationEmailsMocked . map (userWatcher,) $
             [ NotifyNewRevision
                 { notifyPackageId = PackageIdentifier "base" (mkVersion [4, 18, 0, 0])
-                , notifyRevisions = [(timestamp, userActor)]
+                , notifyRevisions = [UploadInfo timestamp userActor]
                 }
             , NotifyDocsBuild
                 { notifyPackageId = PackageIdentifier "base" (mkVersion [4, 18, 0, 0])
@@ -565,7 +564,7 @@ getNotificationEmailsTests =
     genPackageId = PackageIdentifier <$> genPackageName <*> genVersion
     genCabalFileText = CabalFileText <$> Gen.utf8 (Range.linear 0 50000) Gen.unicode
     genNonExistentUserId = UserId <$> Gen.int (Range.linear (-1000) (-1))
-    genUploadInfo = (,) <$> genUTCTime <*> genNonExistentUserId
+    genUploadInfo = UploadInfo <$> genUTCTime <*> genNonExistentUserId
     genTag = Tag <$> Gen.string (Range.linear 1 10) Gen.unicode
     genPkgInfo =
       PkgInfo
