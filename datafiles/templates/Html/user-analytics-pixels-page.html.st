@@ -48,7 +48,7 @@ $pkgpixels:{pkgpixel|
             <input type="hidden" name="analytics-pixel" value="$analyticsPixel$"/>
             <input type="hidden" name="_method" value="DELETE" />
             <input type="submit" value="Delete" />
-        <form>
+        </form>
     </li>
   }; separator=""$
 </ul>
