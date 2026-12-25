@@ -89,7 +89,7 @@ importAuthTokens = concatM . map fromRecord . drop 2
       case Users.addAuthToken uid token descr users of
         Right users' -> return users'
         Left Users.ErrNoSuchUserId ->
-          fail $ "auth token for non-existant user id " ++ display uid
+          fail $ "auth token for non-existent user id " ++ display uid
 
 -- Import for a single group
 groupBackup :: [FilePath] -> RestoreBackup UserIdSet

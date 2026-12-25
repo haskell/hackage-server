@@ -37,7 +37,7 @@ applyFilter now isSearch DistroFeature{queryPackageStatus} column direction filt
   filtersWithDefaults =
     -- The lack of other filters means we don't care.
     -- But deprecated packages are excluded by default.
-    -- So we check if the user has overriden the default filter.
+    -- So we check if the user has overridden the default filter.
     case [ x | DeprecatedFilter x <- filtersWithoutDefaults ] of
       [] -> DeprecatedFilter ExcludeDeprecated : filtersWithoutDefaults
       _  -> filtersWithoutDefaults
