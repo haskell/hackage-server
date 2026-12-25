@@ -24,7 +24,7 @@ renderGroupName desc murl =
   where maybeUrl text = maybe (toHtml text) (\url -> anchor ! [href url] << text)
         candUrl text = maybe (toHtml text) (\url -> anchor ! [href $ url ++ "/candidates"] << "candidates")
 
--- Primitive access control: the URI to post a new user request to, or the the URI/user/<username> to DELETE
+-- Primitive access control: the URI to post a new user request to, or the URI/user/<username> to DELETE
 -- if neither adding or removing is enabled, a link to a URI/edit page is provided
 groupPage :: [Users.UserName] -> String -> (Bool, Bool) -> GroupDescription -> Html
 groupPage users baseUri controls desc = hackagePage (Group.groupName desc) (groupBody users baseUri controls desc)

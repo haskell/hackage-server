@@ -284,7 +284,7 @@ infoStats verbosity mDetailedStats pkgIdsHaveDocs = do
 
     nfo "Considering the most recent version only:"
     nfo . printTable . indent $ [
-        [show (length mostRecentBuilt)   , "built succesfully"]
+        [show (length mostRecentBuilt)   , "built successfully"]
       , [show (length mostRecentFailed)  , "failed to build"]
       , [show (length mostRecentNotBuilt), "not yet built"]
       ]

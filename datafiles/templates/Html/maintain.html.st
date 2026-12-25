@@ -12,7 +12,7 @@ $hackagePageHeader()$
 <h2>Maintainers' page for $pkgname$</h2>
 
 <p>Package maintainers (and Hackage trustees) can edit a few things about the
-package after its been released.
+package after it's been released.
 
 <dl>
 <dt><a href="tags/edit">Package tags</a></dt>
@@ -52,7 +52,7 @@ package after its been released.
   </dd>
 
 <dt>Trigger rebuild</dt>
-  <dd>Reset the fail count and trigger rebuild. Choose this option only if you believe our build process didn't go right for some reason. Reseting fail count won't trigger rebuild if your package has documentation.
+  <dd>Reset the fail count and trigger rebuild. Choose this option only if you believe our build process didn't go right for some reason. Resetting fail count won't trigger rebuild if your package has documentation.
   <p>$versions:{pkgid|<a href="/package/$pkgid$/reports/reset" onclick="return confirm('Are you sure you want to trigger rebuild?')" >$pkgid$</a>}; separator=", "$</p>
   </dd>
 <!--

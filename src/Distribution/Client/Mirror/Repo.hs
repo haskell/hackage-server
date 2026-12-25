@@ -207,7 +207,7 @@ finalizeMirror SourceHackage2{..} TargetLocal{..} =
 finalizeMirror SourceSecure{..} TargetLocal{..} =
      Secure.finalizeLocalMirror sourceRepoCache targetRepoPath
 
--- | Cache the the index for the target repo
+-- | Cache the index for the target repo
 cacheTargetIndex :: SourceRepo -> TargetRepo -> MirrorSession ()
 cacheTargetIndex SourceHackage2{..} targetRepo = do
      Hackage2.cacheTargetIndex sourceRepoCachePath (targetRepoCachePath targetRepo)

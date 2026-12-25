@@ -111,7 +111,7 @@ $if(details.canreset)$
 can set a new password.
 </p>
 $else$
-This account is in a state where the the self-service password reset cannot be
+This account is in a state where the self-service password reset cannot be
 used. The account must be enabled, and the account type must be "real user".
 Of course the account also needs a valid email address for it to work.
 $endif$
