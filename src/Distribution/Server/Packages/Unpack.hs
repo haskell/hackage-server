@@ -332,7 +332,7 @@ extraChecks genPkgDesc pkgId tarIndex = do
                    ++ ". See https://hackage.haskell.org/upload for more "
                    ++ "information about accepted licenses. (if the license "
                    ++ "shown above contains “OR”, only one of the alternatives "
-                   ++ "needs be be acceptable.)"
+                   ++ "needs to be acceptable.)"
       )
       $ extractUnacceptableLicense pkgDesc
 

@@ -143,7 +143,7 @@ errInternalError       message = throwError (ErrorResponse 500 [] title message)
 -- | Run a 'ServerPartE', including a top-level fallback error handler.
 --
 -- Any 'ErrorResponse' exceptions are turned into a simple error response with
--- a \"text/plain\" formated body.
+-- a \"text/plain\" formatted body.
 --
 -- To use a nicer custom formatted error response, use 'handleErrorResponse'.
 --
