@@ -87,9 +87,8 @@ initDownloadFeature :: ServerEnv
                     -> IO (CoreFeature -> UserFeature -> IO DownloadFeature)
 initDownloadFeature serverEnv@ServerEnv{serverStateDir} = do
     inMemBackend   <- acidStore serverStateDir
-    let onDiskState = onDiskStateComponent serverStateDir
     (recentDownloads,
-     totalDownloads) <- computeRecentAndTotalDownloads =<< getState onDiskState
+     totalDownloads) <- computeRecentAndTotalDownloads (Store.backendStore inMemBackend)
     recentCache    <- newMemStateWHNF recentDownloads
     totalsCache    <- newMemStateWHNF totalDownloads
     pendingDownloads <- newTVarIO Map.empty
@@ -97,33 +96,17 @@ initDownloadFeature serverEnv@ServerEnv{serverStateDir} = do
 
     return $ \core users -> do
       let feature = downloadFeature core users serverEnv inMemBackend
-                      onDiskState totalsCache recentCache
+                      totalsCache recentCache
                       pendingDownloads flushLock
 
       registerHook (packageDownloadHook core) $ \pkgid ->
         atomically $ modifyTVar' pendingDownloads (Map.insertWith (+) pkgid 1)
       return feature
 
-onDiskStateComponent :: FilePath -> StateComponent OnDiskState OnDiskStats
-onDiskStateComponent stateDir = StateComponent {
-      stateDesc    = "All time download counts"
-    , stateHandle  = OnDiskState
-    , getState     = readOnDiskStats (dcPath stateDir </> "ondisk")
-    , putState     = \onDiskStats -> do
-                       --TODO: we should extend the backup system so we can
-                       -- write these files out incrementally
-                       writeOnDiskStats (dcPath stateDir </> "ondisk") onDiskStats
-                       reconstructLog (dcPath stateDir) onDiskStats
-    , backupState  = \_ -> onDiskBackup
-    , restoreState = onDiskRestore
-    , resetState   = return . onDiskStateComponent
-    }
-
 downloadFeature :: CoreFeature
                 -> UserFeature
                 -> ServerEnv
                 -> Store.Backend
-                -> StateComponent OnDiskState OnDiskStats
                 -> MemState TotalDownloads
                 -> MemState RecentDownloads
                 -> TVar (Map.Map PackageId Int)
@@ -132,9 +115,8 @@ downloadFeature :: CoreFeature
 
 downloadFeature CoreFeature{}
                 UserFeature{..}
-                ServerEnv{serverStateDir, serverVerbosity, serverFlushDownloadsPeriod}
+                ServerEnv{serverVerbosity, serverFlushDownloadsPeriod}
                 inMemBackend
-                onDiskState
                 totalDownloadsCache
                 recentDownloadsCache
                 pendingDownloads
@@ -152,7 +134,6 @@ downloadFeature CoreFeature{}
                            ]
       , featureRunHook   = void $ forkIO (flushDownloadsLoop serverFlushDownloadsPeriod)
       , featureState     = Store.backendState inMemBackend
-                        ++ [abstractOnDiskStateComponent onDiskState]
       , featurePreShutdown = shutdownFlush
       , featureCaches    = [
             CacheComponent {
@@ -208,30 +189,15 @@ downloadFeature CoreFeature{}
         today <- getToday
 
         --TODO: this should be a daily cron job rather than being polled by the
-        -- flush loop: the rollover does a lot of I/O (it rewrites the whole
+        -- flush loop: the rollover does a lot of I/O (it reads the whole
         -- on-disk history) and it holds up the flush of the counts while it
         -- runs.
 
-        -- For the first flush each day we reset the in-memory stats and..
-        mYesterday <- Store.rollOverDay inMemStore today
-        forM_ mYesterday $ \(day, counts) -> do
-          let inMemStats = InMemStats day counts
-          -- we can discard the large eventlog by writing a small checkpoint
-          checkpointInMemStats
-
-          -- Write yesterday's downloads to the log
-          appendToLog (dcPath serverStateDir) inMemStats
-
-          -- Update the on-disk statistics and recompute recent downloads.
-          -- Only the packages downloaded yesterday need writing out.
-          (onDiskStats',
-           changedPkgs) <- updateHistory inMemStats <$> getState onDiskState
-          writeOnDiskStatsFor (dcPath serverStateDir </> "ondisk")
-                              changedPkgs onDiskStats'
-          --TODO: we still recompute these from the whole history rather than
-          -- updating them with yesterday's downloads
+        -- The first flush each day moves the counts so far to the history
+        dayChanged <- Store.rollOverDay inMemStore today
+        when dayChanged $ do
           (recentDownloads,
-           totalDownloads) <- computeRecentAndTotalDownloads onDiskStats'
+           totalDownloads) <- computeRecentAndTotalDownloads inMemStore
           writeMemState recentDownloadsCache recentDownloads
           writeMemState totalDownloadsCache totalDownloads
 
@@ -262,7 +228,7 @@ downloadFeature CoreFeature{}
     getDownloadCounts :: DynamicPath -> ServerPartE Response
     getDownloadCounts _path = do
       guardAuthorised_ [InGroup adminGroup]
-      onDiskStats <- liftIO $ getState onDiskState
+      onDiskStats <- Store.getDownloadHistory inMemStore
       let [BackupByteString _ bs] = onDiskBackup onDiskStats
       return $ toResponse bs
 
@@ -274,12 +240,11 @@ downloadFeature CoreFeature{}
       onDiskStats  <- cmFromCSV csv
       liftIO $ do
         --TODO: if the onDiskStats are large, can we stream it?
-        writeOnDiskStats (dcPath serverStateDir </> "ondisk") onDiskStats
+        Store.putDownloadHistory inMemStore onDiskStats
         (recentDownloads,
-         totalDownloads) <- computeRecentAndTotalDownloads onDiskStats
+         totalDownloads) <- computeRecentAndTotalDownloads inMemStore
         writeMemState recentDownloadsCache recentDownloads
         writeMemState totalDownloadsCache totalDownloads
-        reconstructLog (dcPath serverStateDir) onDiskStats
 
       ok $ toResponse $ "Imported " ++ show (length csv) ++ " records\n"
 
@@ -296,10 +261,7 @@ getRecentDayRange numDays = do
   let firstDay = addDays (negate numDays) lastDay
   return (firstDay, lastDay)
 
-computeRecentAndTotalDownloads :: OnDiskStats -> IO (RecentDownloads, TotalDownloads)
-computeRecentAndTotalDownloads onDiskStats = do
-  recentRange <- getRecentDayRange 30
-  return $ initRecentAndTotalDownloads recentRange onDiskStats
-
-dcPath :: FilePath -> FilePath
-dcPath stateDir = stateDir </> "db" </> "DownloadCount"
+computeRecentAndTotalDownloads :: Store.Store -> IO (RecentDownloads, TotalDownloads)
+computeRecentAndTotalDownloads store = do
+  (firstDay, lastDay) <- getRecentDayRange 30
+  Store.recentAndTotalDownloads store firstDay lastDay
