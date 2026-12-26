@@ -53,6 +53,7 @@ acidStore env verbosity freshDB stateDir = do
                                            let t = pkgLatestUploadTime pkginfo
                                            in t > earlier && t <= later
                                      in withIndex (filter isBetween . PackageIndex.allPackages)
+        , latestRevisions        = withIndex (map latestRevision . PackageIndex.allPackages)
         , recentPackageVersions  = withIndex $ \index ->
                                      let versions = PackageIndex.allPackages index
                                      in RecentPackageVersions {

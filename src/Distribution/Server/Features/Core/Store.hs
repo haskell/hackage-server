@@ -55,6 +55,9 @@ data Store = Store {
     -- | Package versions whose latest upload or revision is after the first
     -- time and no later than the second.
   , latestUploadsBetween   :: forall m. MonadIO m => UTCTime -> UTCTime -> m [PkgInfo]
+    -- | The latest revision of every package version, ordered by name and then
+    -- by version.
+  , latestRevisions        :: forall m. MonadIO m => m [VersionUpload]
   , recentPackageVersions  :: forall m. MonadIO m => m RecentPackageVersions
     -- | Add a new package version, but only if the versions of packages whose
     -- name equals its name modulo case are exactly the given ones: the ones

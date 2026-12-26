@@ -108,9 +108,12 @@ data CoreFeature = CoreFeature {
     -- happened after the first time and no later than the second.
     queryLatestUploadsBetween :: forall m. MonadIO m => UTCTime -> UTCTime -> m [PkgInfo],
 
-    -- | Retrieves every package version ordered by original upload time, and
-    -- the versions with more than one revision ordered by latest revision
-    -- time, both newest first.
+    -- | Retrieves the latest revision of every package version, without its
+    -- cabal file, ordered by name and then by version.
+    queryLatestRevisions :: forall m. MonadIO m => m [Store.VersionUpload],
+
+    -- | Retrieves the original upload of every package version and the latest
+    -- revision of those with more than one, both newest first.
     queryRecentPackageVersions :: forall m. MonadIO m => m Store.RecentPackageVersions,
 
     -- | Retrieve the raw tarball info
@@ -528,6 +531,9 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
 
     queryLatestUploadsBetween :: MonadIO m => UTCTime -> UTCTime -> m [PkgInfo]
     queryLatestUploadsBetween = Store.latestUploadsBetween packagesStore
+
+    queryLatestRevisions :: MonadIO m => m [Store.VersionUpload]
+    queryLatestRevisions = Store.latestRevisions packagesStore
 
     queryRecentPackageVersions :: MonadIO m => m Store.RecentPackageVersions
     queryRecentPackageVersions = Store.recentPackageVersions packagesStore
