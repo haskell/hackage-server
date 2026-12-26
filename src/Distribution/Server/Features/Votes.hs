@@ -42,6 +42,8 @@ data VotesFeature = VotesFeature {
   , didUserVote             :: forall m. MonadIO m => PackageName -> UserId -> m Bool
   , pkgNumVotes             :: forall m. MonadIO m => PackageName -> m Int
   , pkgNumScore             :: forall m. MonadIO m => PackageName -> m Float
+    -- | The score of every package that has been voted for.
+  , allPkgScores            :: forall m. MonadIO m => m (Map.Map PackageName Float)
   , pkgUserVote             :: forall m. MonadIO m => PackageName -> UserId -> m (Maybe Score)
   , votesUpdated            :: Hook (PackageName, Float) ()
   , renderVotesHtml         :: PackageName -> ServerPartE X.Html
@@ -190,6 +192,9 @@ votesFeature  ServerEnv{..}
 
     pkgNumScore :: MonadIO m => PackageName -> m Float
     pkgNumScore = getPackageVoteScore votesState
+
+    allPkgScores :: MonadIO m => m (Map.Map PackageName Float)
+    allPkgScores = getAllPackageVoteScores votesState
 
     pkgUserVote :: MonadIO m => PackageName -> UserId -> m (Maybe Score)
     pkgUserVote = getPackageUserVote votesState

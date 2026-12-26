@@ -56,6 +56,8 @@ data VersionsFeature = VersionsFeature {
 
     queryGetPreferredInfo :: forall m. MonadIO m => PackageName -> m PreferredInfo,
     queryGetDeprecatedFor :: forall m. MonadIO m => PackageName -> m (Maybe [PackageName]),
+    -- | Retrieves every deprecated package, with the suggested replacements.
+    queryAllDeprecated :: forall m. MonadIO m => m (Map.Map PackageName [PackageName]),
     -- | Retrieves the preferred info of the given packages that have any.
     queryLookupPreferredInfos :: forall m. MonadIO m => [PackageName] -> m (Map.Map PackageName PreferredInfo),
 
@@ -157,6 +159,9 @@ versionsFeature ServerEnv{ serverVerbosity = verbosity }
 
     queryGetDeprecatedFor :: MonadIO m => PackageName -> m (Maybe [PackageName])
     queryGetDeprecatedFor = Store.getDeprecatedFor preferredStore
+
+    queryAllDeprecated :: MonadIO m => m (Map.Map PackageName [PackageName])
+    queryAllDeprecated = Store.getAllDeprecated preferredStore
 
     queryLookupPreferredInfos :: MonadIO m => [PackageName] -> m (Map.Map PackageName PreferredInfo)
     queryLookupPreferredInfos = Store.lookupPreferredInfos preferredStore

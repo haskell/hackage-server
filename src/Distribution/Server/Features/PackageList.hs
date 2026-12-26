@@ -18,6 +18,7 @@ import Distribution.Server.Features.Upload(UploadFeature(..))
 import qualified Distribution.Server.Users.UserIdSet as UserIdSet
 import Distribution.Server.Users.Group(UserGroup(..), GroupDescription(..))
 import Distribution.Server.Features.PreferredVersions
+import Distribution.Server.Features.PreferredVersions.Types (PreferredInfo, emptyPreferredInfo)
 import Distribution.Server.Util.CountingMap (cmFind)
 
 import Distribution.Server.Packages.Types
@@ -184,8 +185,8 @@ initListFeature _env = do
           runHook_ itemUpdate (Set.singleton pkgname)
 
       registerHook tagsUpdated $ \(pkgs, _) -> do
-          forM_ (Set.toList pkgs) $ \pkgname -> do
-              tags <- queryTagsForPackage pkgname
+          pkgTags <- queryTagsForPackages (Set.toList pkgs)
+          forM_ (Map.toList pkgTags) $ \(pkgname, tags) ->
               modifyItem pkgname (updateTagItem tags)
           runHook_ itemUpdate pkgs
 
@@ -273,13 +274,32 @@ listFeature CoreFeature{..}
     constructItemIndex :: IO (Map PackageName PackageItem)
     constructItemIndex = do
         latestPackages <- queryLatestPackages
-        items <- mapM constructItem latestPackages
+        let pkgnames = map packageName latestPackages
+        -- Ask for the data of all packages at once: a query for each package
+        -- and kind of data adds up.
+        tags        <- queryTagsForPackages pkgnames
+        downs       <- recentPackageDownloads
+        votes       <- allPkgScores
+        deprs       <- queryAllDeprecated
+        prefs       <- queryLookupPreferredInfos pkgnames
+        maintainers <- queryAllPackageMaintainers
+        userIdToName <- queryUserNamesFor (UserIdSet.toList (mconcat (Map.elems maintainers)))
+        items <- forM latestPackages $ \pkg -> do
+          let pkgname = packageName pkg
+          intRevDirectCount <- revDirectCount pkgname
+          return $ makeItem pkg
+            (Map.findWithDefault Set.empty pkgname tags)
+            (cmFind pkgname downs)
+            (Map.findWithDefault 0 pkgname votes)
+            (Map.lookup pkgname deprs)
+            (map userIdToName (UserIdSet.toList (Map.findWithDefault mempty pkgname maintainers)))
+            (Map.findWithDefault emptyPreferredInfo pkgname prefs)
+            intRevDirectCount
         return $ Map.fromList items
 
     constructItem :: PkgInfo -> IO (PackageName, PackageItem)
     constructItem pkg = do
         let pkgname = packageName pkg
-            desc = pkgDesc $ pkgLatestRevision pkg
         intRevDirectCount <- revDirectCount pkgname
         tags  <- queryTagsForPackage pkgname
         downs <- recentPackageDownloads
@@ -289,16 +309,25 @@ listFeature CoreFeature{..}
         userIdToName <- queryUserNamesFor (UserIdSet.toList maintainers)
         prefsinfo <- queryGetPreferredInfo pkgname
 
-        return $ (,) pkgname . updateReferenceVersion prefsinfo [pkgVersion (pkgInfoId pkg)] $ (updateDescriptionItem desc $ emptyPackageItem pkgname) {
+        return $ makeItem pkg tags (cmFind pkgname downs) votes deprs
+          (map userIdToName (UserIdSet.toList maintainers)) prefsinfo intRevDirectCount
+
+    makeItem :: PkgInfo -> Set Tag -> Int -> Float -> Maybe [PackageName] -> [UserName] -> PreferredInfo -> Int
+             -> (PackageName, PackageItem)
+    makeItem pkg tags downs votes deprs maintainers prefsinfo intRevDirectCount =
+        (,) pkgname . updateReferenceVersion prefsinfo [pkgVersion (pkgInfoId pkg)] $ (updateDescriptionItem desc $ emptyPackageItem pkgname) {
             itemTags       = tags
-          , itemMaintainer = map userIdToName (UserIdSet.toList maintainers)
+          , itemMaintainer = maintainers
           , itemDeprecated = deprs
-          , itemDownloads  = cmFind pkgname downs
+          , itemDownloads  = downs
           , itemVotes      = votes
           , itemLastUpload = pkgOriginalUploadTime pkg
           , itemRevDepsCount = intRevDirectCount
-          , itemHotness = votes + fromIntegral (cmFind pkgname downs) + fromIntegral intRevDirectCount * 2
+          , itemHotness = votes + fromIntegral downs + fromIntegral intRevDirectCount * 2
           }
+      where
+        pkgname = packageName pkg
+        desc = pkgDesc $ pkgLatestRevision pkg
 
     ------------------------------
     makeItemList :: [PackageName] -> IO [PackageItem]

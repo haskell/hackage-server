@@ -23,6 +23,7 @@ import qualified Distribution.Server.Packages.Unpack as Upload
 import Distribution.Server.Packages.PackageIndex (PackageIndex)
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
 
+import qualified Data.Map as Map
 import Data.Maybe (fromMaybe)
 import Data.List (dropWhileEnd, intersperse)
 import Data.Time.Clock (getCurrentTime)
@@ -59,6 +60,9 @@ data UploadFeature = UploadFeature {
     uploadersGroup     :: UserGroup,
     -- | The group of maintainers for a given package.
     maintainersGroup   :: PackageName -> UserGroup,
+
+    -- | Retrieves the maintainers of every package that has any.
+    queryAllPackageMaintainers :: forall m. MonadIO m => m (Map.Map PackageName Group.UserIdSet),
 
     -- | Make the user the first maintainer of a package that has none yet.
     -- Returns whether the user is now a maintainer (also true if they
@@ -176,6 +180,9 @@ uploadFeature ServerEnv{serverBlobStore = store}
    = ( UploadFeature {..}
      , trusteesGroupDescription, uploadersGroupDescription, maintainersGroupDescription)
    where
+    queryAllPackageMaintainers :: MonadIO m => m (Map.Map PackageName Group.UserIdSet)
+    queryAllPackageMaintainers = UploadStore.getAllPackageMaintainers uploadStore
+
     claimPackageMaintainers :: PackageName -> Users.UserId -> IO Bool
     claimPackageMaintainers = UploadStore.claimPackageMaintainers uploadStore
 

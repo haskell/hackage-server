@@ -49,6 +49,8 @@ data TagsFeature = TagsFeature {
     -- | Retrieves every tag with its number of packages, in tag order.
     queryTagCounts      :: forall m. MonadIO m => m [(Tag, Int)],
     queryTagsForPackage :: forall m. MonadIO m => PackageName -> m (Set Tag),
+    -- | Retrieves the tags of several packages.
+    queryTagsForPackages :: forall m. MonadIO m => [PackageName] -> m (Map PackageName (Set Tag)),
     queryReviewTagsForPackage :: forall m. MonadIO m => PackageName -> m (Set Tag,Set Tag),
     queryAliasForTag :: forall m. MonadIO m => Tag -> m Tag,
 
@@ -197,6 +199,9 @@ tagsFeature CoreFeature{ queryLatestPackages }
 
     queryTagsForPackage :: MonadIO m => PackageName -> m (Set Tag)
     queryTagsForPackage = Store.getTagsForPackage tagsStore
+
+    queryTagsForPackages :: MonadIO m => [PackageName] -> m (Map PackageName (Set Tag))
+    queryTagsForPackages = Store.getTagsForPackages tagsStore
 
     queryAliasForTag :: MonadIO m => Tag -> m Tag
     queryAliasForTag = Store.getTagAlias tagsStore
