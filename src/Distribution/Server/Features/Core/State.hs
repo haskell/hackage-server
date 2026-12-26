@@ -1,5 +1,8 @@
 {-# LANGUAGE DeriveDataTypeable, TypeFamilies, TemplateHaskell, BangPatterns #-}
 {-# LANGUAGE FlexibleContexts #-}
+-- The SafeCopy instance for 'AddPackageError' is an orphan on purpose: it
+-- exists only because acid-state needs event results to be serialisable.
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 module Distribution.Server.Features.Core.State (
     -- * DB state
@@ -12,6 +15,7 @@ module Distribution.Server.Features.Core.State (
     -- 'AddPackageRevision' (see 'AddPackage3' and 'AddPackageRevision2').
   , AddOtherIndexEntry(..)
   , AddPackage3(..)
+  , AddPackage4(..)
   , AddPackageRevision2(..)
   , AddPackageTarball(..)
   , DeletePackage(..)
@@ -32,8 +36,10 @@ import Distribution.Server.Packages.Acid ()
 import Distribution.Server.Packages.Types
 import Distribution.Server.Packages.Index
 import Distribution.Server.Users.Types (UserId, UserName(..), UserInfo(..))
+import Distribution.Server.Users.UserIdSet (UserIdSet)
 import Distribution.Server.Users.Users (Users, lookupUserId)
 import Distribution.Server.Framework.MemSize
+import Distribution.Server.Features.Core.Types
 
 import Data.Coerce (Coercible, coerce)
 import Data.Acid     (Query, Update, makeAcidic)
@@ -46,6 +52,7 @@ import qualified Data.Sequence as Seq
 import Data.ByteString.Lazy (ByteString)
 import Data.Foldable (toList)
 import Data.Sequence (Seq)
+import Data.Map (Map)
 
 ---------------------------------- Index of metadata and tarballs
 data PackagesState = PackagesState {
@@ -348,12 +355,33 @@ instance Migrate PackagesState where
 
 deriveSafeCopy 2 'extension ''PackagesState
 
+deriveSafeCopy 0 'base ''AddPackageError
+
+-- | Like 'addPackage3', but only adds the package if 'judgePackageAddition'
+-- allows it, given the maintainers of the packages whose name equals its name
+-- modulo case.
+--
+-- The rules are part of this event: if they change, add a new event, so that
+-- existing event logs still replay the same way.
+addPackage4 :: PkgInfo -> UploadInfo -> UserName -> [TarIndexEntry]
+            -> Map PackageName UserIdSet
+            -> Update PackagesState (Either AddPackageError ())
+addPackage4 !pkginfo uploadinfo@(UploadInfo _ uid) username entries maintainers = do
+    PackagesState pkgindex _ <- State.get
+    let neighbours = PackageIndex.lookupPackageIdsModuloCase pkgindex (packageName pkginfo)
+    case judgePackageAddition uid maintainers neighbours (packageId pkginfo) of
+      Left err -> return (Left err)
+      Right () -> do
+        added <- addPackage3 pkginfo uploadinfo username entries
+        return (if added then Right () else Left PackageVersionExists)
+
 makeAcidic ''PackagesState
   [ 'getPackagesState
   , 'replacePackagesState
   , 'addPackage
   , 'addPackage2
   , 'addPackage3
+  , 'addPackage4
   , 'deletePackage
   , 'addPackageRevision
   , 'addPackageRevision2

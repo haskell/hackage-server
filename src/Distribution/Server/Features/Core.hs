@@ -55,6 +55,7 @@ import qualified Distribution.Server.Packages.Index                 as Packages.
 import           Distribution.Server.Packages.PackageIndex          (PackageIndex)
 import qualified Distribution.Server.Packages.PackageIndex          as PackageIndex
 import           Distribution.Server.Packages.Types
+import           Distribution.Server.Users.UserIdSet                (UserIdSet)
 import           Distribution.Server.Users.Types                    (UserId,
                                                                      userName)
 
@@ -118,11 +119,16 @@ data CoreFeature = CoreFeature {
     -- reference to a tarball blob, and does not do any consistency checking
     -- of these.
     --
+    -- The last argument is the maintainers of the packages whose name equals
+    -- this one modulo case. The package is only added if
+    -- `judgePackageAddition` allows it.
+    --
     -- If a package was able to be newly added, runs a `PackageChangeAdd` hook
     -- when done and returns `Right`.
     updateAddPackage         :: forall m. MonadIO m => PackageId ->
                                 CabalFileText -> UploadInfo ->
-                                Maybe PkgTarball -> m (Either AddPackageError ()),
+                                Maybe PkgTarball -> Map PackageName UserIdSet ->
+                                m (Either AddPackageError ()),
     -- | Deletes a version of an existing package, deleting the package if it
     -- was the last version.
     --
@@ -517,8 +523,9 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
     --
     updateAddPackage :: MonadIO m => PackageId
                      -> CabalFileText -> UploadInfo
-                     -> Maybe PkgTarball -> m (Either AddPackageError ())
-    updateAddPackage pkgid cabalFile uploadinfo@(UploadInfo _ uid) mtarball = logTiming maxBound ("updateAddPackage " ++ display pkgid) $ do
+                     -> Maybe PkgTarball -> Map PackageName UserIdSet
+                     -> m (Either AddPackageError ())
+    updateAddPackage pkgid cabalFile uploadinfo@(UploadInfo _ uid) mtarball maintainers = logTiming maxBound ("updateAddPackage " ++ display pkgid) $ do
       muserInfo <- queryLookupUserId uid
       let Just userInfo = muserInfo
 
@@ -530,8 +537,9 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
                     uploadinfo
                     (userName userInfo)
                     additionalEntries
+                    maintainers
 
-      loginfo maxBound ("updateState(AddPackage3," ++ display pkgid ++ ") -> " ++ show addResult)
+      loginfo maxBound ("updateState(AddPackage4," ++ display pkgid ++ ") -> " ++ show addResult)
       when (isRight addResult) $
         runHook_ packageChangeHook (PackageChangeAdd pkginfo)
       return addResult

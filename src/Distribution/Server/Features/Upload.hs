@@ -282,7 +282,9 @@ uploadFeature ServerEnv{serverBlobStore = store}
             pkgid      = packageId pkg
             cabalfile  = CabalFileText $ toStrict pkgStr
             uploadinfo = UploadInfo now uid
-        addResult <- updateAddPackage pkgid cabalfile uploadinfo (Just tarball)
+        -- checked again as it is added, in case of a concurrent upload
+        maintainers <- liftIO $ queryMaintainersModuloCase pkgIndex (packageName pkgid)
+        addResult <- updateAddPackage pkgid cabalfile uploadinfo (Just tarball) maintainers
         case addResult of
           Right () -> do
              -- make package maintainers group for new package
@@ -294,7 +296,6 @@ uploadFeature ServerEnv{serverBlobStore = store}
 
             runHook_ packageUploaded pkgid
             return uresult
-          -- this is already checked in processUpload, and race conditions are highly unlikely but imaginable
           Left err -> errForbidden "Upload failed" (addPackageErrorMessage pkgid err)
 
     -- This is a processing function for extractPackage that checks upload-specific requirements.

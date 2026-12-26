@@ -13,6 +13,7 @@ import Distribution.Server.Features.Core.Types (AddPackageError(..))
 import Distribution.Server.Packages.Index (TarIndexEntry)
 import Distribution.Server.Packages.Types
 import Distribution.Server.Users.Types (UserId, UserName)
+import Distribution.Server.Users.UserIdSet (UserIdSet)
 import Distribution.Server.Users.Users (Users)
 
 import Distribution.Package (PackageId, PackageName)
@@ -46,8 +47,14 @@ data Store = Store {
     -- time and no later than the second.
   , latestUploadsBetween   :: forall m. MonadIO m => UTCTime -> UTCTime -> m [PkgInfo]
   , recentPackageVersions  :: forall m. MonadIO m => m RecentPackageVersions
-    -- | Add a new package version.
-  , addPackage             :: forall m. MonadIO m => PkgInfo -> UploadInfo -> UserName -> [TarIndexEntry] -> m (Either AddPackageError ())
+    -- | Add a new package version if 'judgePackageAddition' allows it, given
+    -- the maintainers of the packages whose name equals its name modulo case.
+    --
+    -- TODO: Consider getting rid of that last argument when we switch to SQL.
+    -- The caller only has to pass it because the maintainers are in the Upload
+    -- feature's separate store; with SQL we can just directly join with its
+    -- maintainers table to check.
+  , addPackage             :: forall m. MonadIO m => PkgInfo -> UploadInfo -> UserName -> [TarIndexEntry] -> Map PackageName UserIdSet -> m (Either AddPackageError ())
   , deletePackage          :: forall m. MonadIO m => PackageId -> m (Maybe PkgInfo)
   , addPackageRevision     :: forall m. MonadIO m => PackageId -> CabalFileText -> UploadInfo -> UserName -> m (Maybe PkgInfo, PkgInfo)
   , addPackageTarball      :: forall m. MonadIO m => PackageId -> PkgTarball -> UploadInfo -> m (Maybe (PkgInfo, PkgInfo))

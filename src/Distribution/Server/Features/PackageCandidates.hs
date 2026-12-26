@@ -452,10 +452,13 @@ candidatesFeature ServerEnv{serverBlobStore = store}
           time <- liftIO getCurrentTime
           let uploadInfo = UploadInfo time uid
               getTarball (tarball, _uploadInfo, _revNo) = tarball
+          -- checked again as it is added, in case of a concurrent upload
+          maintainers <- liftIO $ queryMaintainersModuloCase packages (packageName candidate)
           addResult <- updateAddPackage (packageId candidate)
                                         (pkgLatestCabalFileText pkgInfo)
                                         uploadInfo
                                         (fmap getTarball $ pkgLatestTarball pkgInfo)
+                                        maintainers
           case addResult of
             Right () -> do
               -- delete when requested: "moving" the resource
