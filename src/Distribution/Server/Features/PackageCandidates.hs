@@ -48,7 +48,6 @@ import           Text.XHtml.Strict        ((<<), (!))
 import           Data.Aeson               (Value (..), object, toJSON, (.=))
 import qualified Data.Aeson.Key           as Key
 import           Data.Function            (fix)
-import           Data.List                (find, intersperse)
 import           Data.Time.Clock          (getCurrentTime)
 import qualified Data.Vector               as Vec
 import qualified Data.Map                  as Map
@@ -457,8 +456,6 @@ candidatesFeature ServerEnv{serverBlobStore = store}
                                         (pkgLatestCabalFileText pkgInfo)
                                         uploadInfo
                                         (fmap getTarball $ pkgLatestTarball pkgInfo)
-          --FIXME: share code here with upload
-          -- currently we do not create the initial maintainer group etc.
           case addResult of
             Right () -> do
               -- delete when requested: "moving" the resource
@@ -474,45 +471,14 @@ candidatesFeature ServerEnv{serverBlobStore = store}
     checkPublish = checkCandidate "Publish failed"
 
     -- | Helper function that ensures it would be safe to insert a package candidate into the main index.
-    --
-    -- TODO: share code w/ 'Distribution.Server.Features.Upload.processUpload'
     checkCandidate :: forall m. MonadIO m => String -> Users.UserId -> PackageIndex PkgInfo -> CandPkgInfo -> m (Maybe ErrorResponse)
-    checkCandidate errorTitle uid packages candidate
-      | Just _ <- find ((== candVersion) . packageVersion) pkgs
-        = return $ Just $ ErrorResponse 403 [] errorTitle [MText "Package name and version already exist in the database"]
-
-      | packageExists packages candidate = return Nothing
-
-        -- check for case-clashes with already published packages
-      | otherwise = case PackageIndex.searchByName packages (unPackageName candName) of
-          PackageIndex.Unambiguous (mp:_) -> do
-            group <- liftIO $ (Group.queryUserGroup . maintainersGroup . packageName) mp
-            if not $ uid `Group.member` group
-              then return $ Just $ ErrorResponse 403 [] errorTitle (caseClash [mp])
-              else return Nothing
-
-          PackageIndex.Unambiguous [] -> return Nothing -- can this ever occur?
-
-          PackageIndex.Ambiguous mps -> do
-            let matchingPackages = concatMap (take 1) mps
-            groups <- mapM (liftIO . Group.queryUserGroup . maintainersGroup . packageName) matchingPackages
-            if not . any (uid `Group.member`) $ groups
-              then return $ Just $ ErrorResponse 403 [] errorTitle (caseClash matchingPackages)
-              else return Nothing
-
-          -- no case-neighbors
-          PackageIndex.None -> return Nothing
-      where
-        pkgs = PackageIndex.lookupPackageName packages candName
-        candVersion = packageVersion candidate
-        candName    = packageName candidate
-
-        caseClash pkgs' = [MText "Package(s) with the same name as this package, modulo case, already exist: "]
-                      ++ intersperse (MText ", ") [ MLink pn ("/package/" ++ pn)
-                                                  | pn <- map (display . packageName) pkgs' ]
-                      ++ [MText $
-                         ".\n\nYou may only upload new packages which case-clash with existing packages "
-                      ++ "if you are a maintainer of one of the existing packages. Please pick another name."]
+    checkCandidate errorTitle uid packages candidate = do
+      let pkgid      = packageId candidate
+          neighbours = PackageIndex.lookupPackageIdsModuloCase packages (packageName pkgid)
+      maintainers <- liftIO $ queryMaintainersModuloCase packages (packageName pkgid)
+      return $ case judgePackageAddition uid maintainers neighbours pkgid of
+        Left err -> Just $ ErrorResponse 403 [] errorTitle (addPackageErrorMessage pkgid err)
+        Right () -> Nothing
 
     ------------------------------------------------------------------------------
 
