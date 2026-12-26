@@ -1,6 +1,7 @@
 module Distribution.Server.Framework.Cache (
     AsyncCache,
     newAsyncCacheNF,
+    newAsyncCacheNFFrom,
     newAsyncCacheWHNF,
     AsyncCachePolicy(..),
     defaultAsyncCachePolicy,
@@ -62,14 +63,18 @@ defaultAsyncCachePolicy :: AsyncCachePolicy
 defaultAsyncCachePolicy = AsyncCachePolicy 0 True Verbosity.normal "(unnamed)"
 
 newAsyncCacheWHNF :: IO a -> AsyncCachePolicy -> IO (AsyncCache a)
-newAsyncCacheWHNF = newAsyncCache (\x -> seq x ())
+newAsyncCacheWHNF update = newAsyncCache (\x -> seq x ()) update update
 
 newAsyncCacheNF :: NFData a => IO a -> AsyncCachePolicy -> IO (AsyncCache a)
-newAsyncCacheNF = newAsyncCache rnf
+newAsyncCacheNF update = newAsyncCacheNFFrom update update
 
-newAsyncCache :: (a -> ()) -> IO a -> AsyncCachePolicy -> IO (AsyncCache a)
-newAsyncCache eval update (AsyncCachePolicy delay syncForce verbosity logname) = do
-  avar <- newAsyncVar delay syncForce verbosity logname eval update
+-- | Like 'newAsyncCacheNF', but with another action to get the initial value.
+newAsyncCacheNFFrom :: NFData a => IO a -> IO a -> AsyncCachePolicy -> IO (AsyncCache a)
+newAsyncCacheNFFrom = newAsyncCache rnf
+
+newAsyncCache :: (a -> ()) -> IO a -> IO a -> AsyncCachePolicy -> IO (AsyncCache a)
+newAsyncCache eval getInitial update (AsyncCachePolicy delay syncForce verbosity logname) = do
+  avar <- newAsyncVar delay syncForce verbosity logname eval getInitial
   return (AsyncCache avar update)
 
 readAsyncCache :: MonadIO m => AsyncCache a -> m a

@@ -338,6 +338,10 @@ initCoreFeature env@ServerEnv{serverStateDir, serverCacheDelay,
     preIndexUpdateHook  <- newHook
     packageDownloadHook <- newHook
 
+    -- Making the index tarballs takes long, so start with those that were made
+    -- last, if any, and make new ones in the background.
+    existingIndexTar <- IndexTarballs.readIndexTarballs (indexTarballDir env)
+
     return $ \users -> do
 
       Store.backendMigrate packagesBackend (queryGetUserDb users)
@@ -351,13 +355,16 @@ initCoreFeature env@ServerEnv{serverStateDir, serverCacheDelay,
 
           -- Caches
           -- The index.tar.gz file
-          indexTar <- newAsyncCacheNF getIndexTarball
+          indexTar <- newAsyncCacheNFFrom (maybe getIndexTarball return existingIndexTar) getIndexTarball
                         defaultAsyncCachePolicy {
                           asyncCacheName = "index tarball",
                           asyncCacheUpdateDelay  = serverCacheDelay,
                           asyncCacheSyncInit     = False,
                           asyncCacheLogVerbosity = verbosity
                         }
+
+      -- The tarballs may lack the last changes from before the server stopped
+      when (isJust existingIndexTar) $ prodAsyncCache indexTar "restart"
 
       registerHookJust packageChangeHook isPackageIndexChange $ \packageChange -> do
         -- NOTE: Adding a package adds the additional entries _atomically_ with a package
@@ -374,6 +381,10 @@ initCoreFeature env@ServerEnv{serverStateDir, serverCacheDelay,
 
       return feature
 
+-- | Where the index tarballs are kept.
+indexTarballDir :: ServerEnv -> FilePath
+indexTarballDir ServerEnv{serverStateDir} = serverStateDir </> "index"
+
 coreFeature :: ServerEnv
             -> UserFeature
             -> Store.Backend
@@ -384,7 +395,7 @@ coreFeature :: ServerEnv
             -> ( CoreFeature
                , IO IndexTarballInfo )
 
-coreFeature ServerEnv{serverBlobStore = store, serverStateDir} UserFeature{..}
+coreFeature env@ServerEnv{serverBlobStore = store} UserFeature{..}
             Store.Backend{backendStore = packagesStore, backendState} cacheIndexTarball
             packageChangeHook
             preIndexUpdateHook
@@ -652,14 +663,11 @@ coreFeature ServerEnv{serverBlobStore = store, serverStateDir} UserFeature{..}
       -- note, changes to users here don't automatically propagate
       uploaders <- map (uploadInfoUser . Store.versionUploadInfo) <$> queryLatestRevisions
       userIdToName <- queryUserNamesFor (nubOrd uploaders)
-      IndexTarballs.writeIndexTarballs indexTarballDir time IndexTarballs.IndexSource {
+      IndexTarballs.writeIndexTarballs (indexTarballDir env) time IndexTarballs.IndexSource {
           IndexTarballs.sourceIndexFiles      = Store.forIndexFiles packagesStore
         , IndexTarballs.sourceLatestRevisions = Store.forLatestRevisions packagesStore
         , IndexTarballs.sourceUserIdToName    = userIdToName
         }
-
-    indexTarballDir :: FilePath
-    indexTarballDir = serverStateDir </> "index"
 
     ------------------------------------------------------------------------------
     packageError :: [MessageSpan] -> ServerPartE a
