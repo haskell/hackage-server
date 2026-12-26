@@ -4,6 +4,7 @@ module Distribution.Server.Features.Upload (
     UploadResource(..),
     initUploadFeature,
     UploadResult(..),
+    addPackageErrorMessage,
   ) where
 
 import Distribution.Server.Framework
@@ -294,7 +295,7 @@ uploadFeature ServerEnv{serverBlobStore = store}
             runHook_ packageUploaded pkgid
             return uresult
           -- this is already checked in processUpload, and race conditions are highly unlikely but imaginable
-          else errForbidden "Upload failed" [MText "Package already exists."]
+          else errForbidden "Upload failed" (addPackageErrorMessage pkgid PackageVersionExists)
 
     -- This is a processing function for extractPackage that checks upload-specific requirements.
     -- Does authentication, though not with requirePackageAuth, because it has to be IO.

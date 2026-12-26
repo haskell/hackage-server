@@ -465,7 +465,7 @@ candidatesFeature ServerEnv{serverBlobStore = store}
               -- should this be required? (see notes in PackageCandidatesResource)
               when doDelete $ Store.deleteCandidate candidatesStore (packageId candidate)
               return uresult
-            else errForbidden "Upload failed" [MText "Package already exists."]
+            else errForbidden "Publish failed" (addPackageErrorMessage (packageId candidate) PackageVersionExists)
 
 
     -- | Helper function for publishCandidate that ensures it's safe to insert into the main index.
