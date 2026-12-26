@@ -177,19 +177,13 @@ updateRootMirrorsAndKeys env securityStore = do
     st <- Store.getSecurityState securityStore
     case mbRootMirrorsAndKeys of
       Just (root, mirrors, snapshotKey, timestampKey)
-        | anyChange st root mirrors snapshotKey timestampKey
+        | case securityStateFiles st of
+            Nothing    -> True
+            Just files -> rootMirrorsAndKeysChanged files root mirrors snapshotKey timestampKey
         -> do loginfo (serverVerbosity env) "Security files changed, updating"
               now <- getCurrentTime
               Store.setRootMirrorsAndKeys securityStore root mirrors snapshotKey timestampKey now
       _ -> loginfo (serverVerbosity env) "Security files unchanged"
-  where
-    anyChange SecurityState{ securityStateFiles = Nothing } _ _ _ _ = True
-    anyChange SecurityState{ securityStateFiles = Just SecurityStateFiles{..} }
-              root mirrors snapshotKey timestampKey =
-        securityRoot         /= root
-     || securityMirrors      /= mirrors
-     || securitySnapshotKey  /= snapshotKey
-     || securityTimestampKey /= timestampKey
 
 loadRootMirrorsAndKeys :: ServerEnv
                        -> IO (Maybe (Root, Mirrors, Some Sec.Key, Some Sec.Key))
