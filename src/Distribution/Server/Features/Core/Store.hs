@@ -46,7 +46,9 @@ data Store = Store {
   , recentPackageVersions  :: forall m. MonadIO m => m RecentPackageVersions
   , addPackage             :: forall m. MonadIO m => PkgInfo -> UploadInfo -> UserName -> [TarIndexEntry] -> m Bool
   , deletePackage          :: forall m. MonadIO m => PackageId -> m (Maybe PkgInfo)
-  , addPackageRevision     :: forall m. MonadIO m => PackageId -> CabalFileText -> UploadInfo -> UserName -> m (Maybe PkgInfo, PkgInfo)
+    -- | Add a revision sent by a mirror client, creating the package version if
+    -- it does not exist. Returns the old package info, if any, and the new.
+  , addMirroredRevision    :: forall m. MonadIO m => PackageId -> CabalFileText -> UploadInfo -> UserName -> m (Maybe PkgInfo, PkgInfo)
     -- | Add a revision to an existing package version, but only if it has
     -- exactly the given number of revisions: the ones the caller checked the
     -- new revision against. Returns the old and new package info if it did.

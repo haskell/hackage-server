@@ -59,7 +59,7 @@ acidStore env verbosity freshDB stateDir = do
                                      updateState packagesState (Acid.AddPackage3 pkginfo uploadinfo username entries)
         , deletePackage          = \pkgid ->
                                      updateState packagesState (Acid.DeletePackage pkgid)
-        , addPackageRevision     = \pkgid cabalfile uploadinfo username ->
+        , addMirroredRevision    = \pkgid cabalfile uploadinfo username ->
                                      updateState packagesState (Acid.AddPackageRevision2 pkgid cabalfile uploadinfo username)
         , addPackageRevisionIfLatest = \pkgid expected cabalfile uploadinfo username ->
                                      updateState packagesState (Acid.AddPackageRevisionIfLatest pkgid expected cabalfile uploadinfo username)

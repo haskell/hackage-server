@@ -126,13 +126,17 @@ data CoreFeature = CoreFeature {
     -- when done and returns True.
     updateDeletePackage      :: forall m. MonadIO m => PackageId -> m Bool,
 
-    -- | Adds a new Cabal file for this package version, creating it if
-    -- necessary. Previous Cabal files are kept around.
+    -- | Adds a Cabal file sent by a mirror client for this package version,
+    -- creating the version if necessary. Previous Cabal files are kept around.
+    --
+    -- The source repository has already accepted the file, so it is added
+    -- unconditionally. To publish a revision made on this server, use
+    -- `updateAddPackageRevisionIfLatest`.
     --
     -- Runs either a `PackageChangeAdd` or `PackageChangeInfo` hook, depending
     -- on whether a package with the given version already existed.
-    updateAddPackageRevision :: forall m. MonadIO m => PackageId ->
-                                CabalFileText -> UploadInfo -> m (),
+    updateAddMirroredRevision :: forall m. MonadIO m => PackageId ->
+                                 CabalFileText -> UploadInfo -> m (),
     -- | Adds a new Cabal file for an existing package version, but only if
     -- it has exactly the given number of revisions: the ones the caller
     -- checked the new revision against. That way a concurrent revision
@@ -551,11 +555,11 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
           runHook_ packageChangeHook (PackageChangeDelete pkginfo)
           return True
 
-    updateAddPackageRevision :: MonadIO m => PackageId -> CabalFileText -> UploadInfo -> m ()
-    updateAddPackageRevision pkgid cabalfile uploadinfo@(UploadInfo _ uid) = logTiming maxBound ("updateAddPackageRevision " ++ display pkgid) $ do
+    updateAddMirroredRevision :: MonadIO m => PackageId -> CabalFileText -> UploadInfo -> m ()
+    updateAddMirroredRevision pkgid cabalfile uploadinfo@(UploadInfo _ uid) = logTiming maxBound ("updateAddMirroredRevision " ++ display pkgid) $ do
       muserInfo <- queryLookupUserId uid
       let Just userInfo = muserInfo
-      (moldpkginfo, newpkginfo) <- Store.addPackageRevision packagesStore
+      (moldpkginfo, newpkginfo) <- Store.addMirroredRevision packagesStore
                                      pkgid
                                      cabalfile
                                      uploadinfo
