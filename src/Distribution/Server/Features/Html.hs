@@ -72,7 +72,8 @@ import qualified Network.URI as URI
 import Text.XHtml.Strict
 import qualified Text.XHtml.Strict as XHtml
 import Text.XHtml.Table (simpleTable)
-import Distribution.PackageDescription (hasLibs)
+import Distribution.PackageDescription (GenericPackageDescription(packageDescription), PackageDescription(synopsis), hasLibs)
+import Distribution.Utils.ShortText (fromShortText)
 import Distribution.PackageDescription.Configuration (flattenPackageDescription)
 import qualified Distribution.Server.Pages.Recent as Pages
 import qualified Distribution.Server.Util.Paging as Paging
@@ -433,7 +434,7 @@ mkHtmlCore :: ServerEnv
 mkHtmlCore ServerEnv{serverBaseURI, serverBlobStore}
            utilities@HtmlUtilities{..}
            UserFeature{queryUserNamesFor, checkAuthenticated, guardAuthorised_, adminGroup}
-           CoreFeature{coreResource}
+           CoreFeature{coreResource, queryLookupPackageNames}
            VersionsFeature{ versionsResource
                           , queryGetDeprecatedFor
                           , queryGetPreferredInfo
@@ -560,8 +561,20 @@ mkHtmlCore ServerEnv{serverBaseURI, serverBlobStore}
 
       let conf = Paging.createConf page pageSize recentPackages
       userIdToName <- queryUserNamesFor (Pages.recentUserIds conf recentPackages)
+      synopses <- querySynopses (map versionUploadId (Paging.paginate conf recentPackages))
+      let synopsisOf pkgid = Map.findWithDefault "" pkgid synopses
 
-      return . toResponse $ Pages.recentFeed conf userIdToName serverBaseURI now recentPackages
+      return . toResponse $ Pages.recentFeed conf userIdToName synopsisOf serverBaseURI now recentPackages
+
+    -- The synopses of the given package versions that exist, as of their
+    -- latest revision
+    querySynopses :: [PackageId] -> ServerPartE (Map.Map PackageId String)
+    querySynopses pkgids = do
+      pkgs <- queryLookupPackageNames (map packageName pkgids)
+      return $ Map.fromList
+        [ (packageId pkg, fromShortText (synopsis (packageDescription (pkgDesc (pkgLatestRevision pkg)))))
+        | pkg <- concat (Map.elems pkgs)
+        , packageId pkg `Set.member` Set.fromList pkgids ]
 
     serveRevisionPage :: DynamicPath -> ServerPartE Response
     serveRevisionPage _ = do

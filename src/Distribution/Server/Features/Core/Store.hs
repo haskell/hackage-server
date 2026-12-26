@@ -5,10 +5,11 @@ module Distribution.Server.Features.Core.Store
   , Store(..)
   , RecentPackageVersions(..)
   , AddPackageResult(..)
+  , VersionUpload(..)
   ) where
 
 import Distribution.Server.Framework (AbstractStateComponent, MemSize(..), memSize2)
-import Distribution.Server.Features.Core.Types (AddPackageResult(..))
+import Distribution.Server.Features.Core.Types (AddPackageResult(..), VersionUpload(..))
 import Distribution.Server.Packages.Index (TarIndexEntry)
 import Distribution.Server.Packages.Types
 import Distribution.Server.Users.Types (UserId, UserName)
@@ -16,6 +17,7 @@ import Distribution.Server.Users.Users (Users)
 
 import Distribution.Package (PackageId, PackageName)
 
+import Control.DeepSeq (NFData(..))
 import Control.Monad.Trans (MonadIO)
 import Data.Map (Map)
 import Data.Time.Clock (UTCTime)
@@ -72,15 +74,18 @@ data Store = Store {
   , addOtherIndexEntry     :: forall m. MonadIO m => TarIndexEntry -> m ()
   }
 
--- | Package versions ordered for the recent uploads and recent revisions
--- lists, both read from the same state of the package database.
+-- | The uploads and revisions that the recent uploads and recent revisions
+-- lists show, both read from the same state of the package database.
 data RecentPackageVersions = RecentPackageVersions {
-    -- | Every package version, by original upload time, newest first.
-    recentPackageVersionsUploads   :: [PkgInfo]
-    -- | Package versions with more than one revision, by latest revision
-    -- time, newest first.
-  , recentPackageVersionsRevisions :: [PkgInfo]
+    -- | The original upload of every package version, newest first.
+    recentPackageVersionsUploads   :: [VersionUpload]
+    -- | The latest revision of every package version with more than one,
+    -- newest first.
+  , recentPackageVersionsRevisions :: [VersionUpload]
   }
+
+instance NFData RecentPackageVersions where
+  rnf (RecentPackageVersions uploads revisions) = rnf uploads `seq` rnf revisions
 
 instance MemSize RecentPackageVersions where
   memSize (RecentPackageVersions uploads revisions) = memSize2 uploads revisions

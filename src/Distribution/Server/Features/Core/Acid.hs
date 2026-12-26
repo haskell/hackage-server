@@ -9,7 +9,7 @@ import qualified Distribution.Server.Features.Core.State as Acid
 import Distribution.Server.Features.Security.Migration
 import Distribution.Server.Framework
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
-import Distribution.Server.Packages.Types (PkgInfo, pkgLatestUploadTime, pkgNumRevisions, pkgOriginalUploadTime)
+import Distribution.Server.Packages.Types
 import Distribution.Server.Users.Users (Users)
 
 import Distribution.Package (packageId)
@@ -57,9 +57,9 @@ acidStore env verbosity freshDB stateDir = do
                                      let versions = PackageIndex.allPackages index
                                      in RecentPackageVersions {
                                           recentPackageVersionsUploads =
-                                            sortOn (Down . pkgOriginalUploadTime) versions
+                                            newestFirst (map originalUpload versions)
                                         , recentPackageVersionsRevisions =
-                                            sortOn (Down . pkgLatestUploadTime)
+                                            newestFirst . map latestRevision
                                               . filter ((> 1) . pkgNumRevisions)
                                               $ versions
                                         }
@@ -83,6 +83,10 @@ acidStore env verbosity freshDB stateDir = do
     , backendState   = [abstractAcidStateComponent packagesState]
     , backendMigrate = migrate env verbosity packagesState
     }
+  where
+    newestFirst = sortOn (Down . uploadInfoTime . versionUploadInfo)
+    originalUpload pkg = VersionUpload (packageId pkg) (MetadataRevIx 0) (pkgOriginalUploadInfo pkg)
+    latestRevision pkg = VersionUpload (packageId pkg) (pkgMaxRevision pkg) (pkgLatestUploadInfo pkg)
 
 packagesStateComponent :: Verbosity -> Bool -> FilePath -> IO (StateComponent AcidState Acid.PackagesState)
 packagesStateComponent verbosity freshDB stateDir = do

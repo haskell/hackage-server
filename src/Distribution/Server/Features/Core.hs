@@ -6,6 +6,7 @@ module Distribution.Server.Features.Core (
     CoreFeature(..),
     CoreResource(..),
     Store.RecentPackageVersions(..),
+    Store.VersionUpload(..),
     Store.AddPackageResult(..),
     initCoreFeature,
 

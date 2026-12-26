@@ -8,12 +8,11 @@ module Distribution.Server.Features.RecentPackages (
 import Distribution.Server.Framework
 import Distribution.Server.Features.Core
 import Distribution.Server.Features.Users
-import Distribution.Server.Packages.Types
 
 data RecentPackagesFeature = RecentPackagesFeature {
     recentPackagesFeatureInterface :: HackageFeature,
-    getRecentPackages :: forall m. MonadIO m => m [PkgInfo],
-    getRecentRevisions :: forall m. MonadIO m => m [PkgInfo]
+    getRecentPackages :: forall m. MonadIO m => m [VersionUpload],
+    getRecentRevisions :: forall m. MonadIO m => m [VersionUpload]
 
     -- other informational hooks: perhaps a simplified CondTree so a browser script can dynamically change the package page based on flags
 }
@@ -40,7 +39,7 @@ initRecentPackagesFeature env@ServerEnv{serverCacheDelay, serverVerbosity = verb
                 recentPackagesFeature env user core
                                       cacheRecent
 
-          cacheRecent <- newAsyncCacheWHNF updateRecentCache
+          cacheRecent <- newAsyncCacheNF updateRecentCache
                            defaultAsyncCachePolicy {
                              asyncCacheName = "recent uploads and revisions",
                              asyncCacheUpdateDelay  = serverCacheDelay,
@@ -77,10 +76,10 @@ recentPackagesFeature _
       }
 
 
-    getRecentPackages :: MonadIO m => m [PkgInfo]
+    getRecentPackages :: MonadIO m => m [VersionUpload]
     getRecentPackages = recentPackageVersionsUploads <$> readAsyncCache cacheRecent
 
-    getRecentRevisions :: MonadIO m => m [PkgInfo]
+    getRecentRevisions :: MonadIO m => m [VersionUpload]
     getRecentRevisions = recentPackageVersionsRevisions <$> readAsyncCache cacheRecent
 
     updateRecentCache :: IO RecentPackageVersions
