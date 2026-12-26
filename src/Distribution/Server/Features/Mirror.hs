@@ -86,7 +86,7 @@ mirrorFeature ServerEnv{serverBlobStore = store}
                            , packageTarballInPath
                            , lookupPackageId
                            }
-                         , updateAddPackageRevision
+                         , updateAddMirroredRevision
                          , updateAddPackageTarball
                          , updateSetPackageUploadTime
                          , updateSetPackageUploader
@@ -243,6 +243,6 @@ mirrorFeature ServerEnv{serverBlobStore = store}
                   [MText $ "Expected " ++ display pkgid
                         ++ " but found " ++ display (packageId pkg)]
             (warnings, Right pkg) -> do
-                updateAddPackageRevision (packageId pkg)
-                                         (CabalFileText fileContent) uploadData
+                updateAddMirroredRevision (packageId pkg)
+                                          (CabalFileText fileContent) uploadData
                 return . toResponse $ unlines $ map (showPWarning filename) warnings
