@@ -26,7 +26,6 @@ import Distribution.Server.Features.Security.Orphans ()
 import Distribution.Server.Features.Security.ResponseContentTypes
 import Distribution.Server.Features.Security.Types
 import Distribution.Server.Framework.MemSize
-import Distribution.Server.Framework.ResponseContentTypes
 import qualified Distribution.Server.Features.Security.MD5 as MD5
 import qualified Distribution.Server.Features.Security.SHA256 as SHA
 
@@ -70,8 +69,9 @@ initialSecurityState =
   where
     emptyTar      = Tar.write []
     emptyTarGz    = GZip.compress emptyTar
-    tarGzFileInfo = fileInfo (mkTarballCompressed   epoch1970 emptyTarGz)
-    tarFileInfo   = fileInfo (mkTarballUncompressed epoch1970 emptyTar)
+    tarGzFileInfo = infoOf emptyTarGz
+    tarFileInfo   = infoOf emptyTar
+    infoOf bytes  = FileInfo (fromIntegral (BS.Lazy.length bytes)) (SHA.sha256 bytes) (Just (MD5.md5 bytes))
     epoch1970     = posixSecondsToUTCTime 0
 
 {-------------------------------------------------------------------------------

@@ -8,15 +8,14 @@ import Distribution.Server.Features.Core.Store
 import qualified Distribution.Server.Features.Core.State as Acid
 import Distribution.Server.Features.Security.Migration
 import Distribution.Server.Framework
+import Distribution.Server.Packages.Index (TarIndexEntry(..))
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
 import Distribution.Server.Packages.Types
 import Distribution.Server.Users.Users (Users)
 
 import Distribution.Package (packageId)
 
-import Control.Monad (when)
 import Data.Either (isLeft)
-import Data.Foldable (toList)
 import Data.List (sortOn)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as Map
@@ -29,13 +28,15 @@ acidStore env verbosity freshDB stateDir = do
       withIndex f = f . Acid.packageIndex <$> queryState packagesState Acid.GetPackagesState
   pure Backend {
       backendStore = Store {
-          allPackages            = withIndex PackageIndex.allPackages
-        , allPackagesAndUpdateLog = do
+          forIndexFiles          = \action -> do
                                      Acid.PackagesState index ulog <- queryState packagesState Acid.GetPackagesState
-                                     case ulog of
-                                       Right updateSeq -> pure (PackageIndex.allPackages index, toList updateSeq)
+                                     liftIO $ case ulog of
+                                       Right updateSeq -> forM_ updateSeq $ mapM_ action . indexFile index
                                        -- backendMigrate creates the update log at startup
-                                       Left _ -> liftIO (ioError (userError "package update log not migrated"))
+                                       Left _ -> ioError (userError "package update log not migrated")
+        , forLatestRevisions     = \action -> do
+                                     versions <- withIndex PackageIndex.allPackages
+                                     liftIO $ forM_ versions $ \pkg -> action (packageId pkg) (pkgLatestRevision pkg)
         , lookupPackageName      = \pkgname -> withIndex (`PackageIndex.lookupPackageName` pkgname)
         , lookupPackageId        = \pkgid -> withIndex (`PackageIndex.lookupPackageId` pkgid)
         , lookupPackageNames     = \pkgnames -> withIndex $ \index ->
@@ -88,6 +89,17 @@ acidStore env verbosity freshDB stateDir = do
     newestFirst = sortOn (Down . uploadInfoTime . versionUploadInfo)
     originalUpload pkg = VersionUpload (packageId pkg) (MetadataRevIx 0) (pkgOriginalUploadInfo pkg)
     latestRevision pkg = VersionUpload (packageId pkg) (pkgMaxRevision pkg) (pkgLatestUploadInfo pkg)
+
+    -- Entries of deleted packages have no file any more
+    indexFile :: PackageIndex.PackageIndex PkgInfo -> TarIndexEntry -> Maybe IndexFile
+    indexFile index entry = case entry of
+      CabalFileEntry pkgid revision time userid username -> do
+        pkg <- PackageIndex.lookupPackageId index pkgid
+        IndexCabalFile pkgid time userid username . metaRevCabalFile <$> pkgSpecificRevision pkg revision
+      MetadataEntry pkgid revision time -> do
+        pkg <- PackageIndex.lookupPackageId index pkgid
+        IndexPackageMetadata pkgid revision time . fst <$> pkgSpecificTarball pkg revision
+      ExtraEntry path content time -> Just (IndexExtraFile path time content)
 
 packagesStateComponent :: Verbosity -> Bool -> FilePath -> IO (StateComponent AcidState Acid.PackagesState)
 packagesStateComponent verbosity freshDB stateDir = do

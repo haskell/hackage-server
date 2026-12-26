@@ -24,13 +24,12 @@ import qualified Hackage.Security.TUF.FileMap as Sec.FileMap
 --
 -- Revisions numbers count from 0; we use the revision number as is for the
 -- TUF file version.
-computePkgMetadata :: PkgInfo       -- ^ Package
+computePkgMetadata :: PackageId     -- ^ Package
                    -> TarballRevIx  -- ^ Tarball revision
+                   -> PkgTarball    -- ^ That revision of the tarball
                    -> (FilePath, BS.Lazy.ByteString)
-computePkgMetadata pkg revNo = (inIndexPkgMetadata pkgId, raw)
+computePkgMetadata pkgId revNo tarball = (inIndexPkgMetadata pkgId, raw)
   where
-    Just (tarball, _) = pkgSpecificTarball pkg revNo
-    pkgId        = pkgInfoId pkg
     targets      = pkgTarballTargets revNo pkgId tarball
     signed       = Sec.withSignatures' [] targets
     raw          = Sec.renderJSON_NoLayout signed

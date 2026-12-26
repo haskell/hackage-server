@@ -6,10 +6,11 @@ module Distribution.Server.Features.Core.Store
   , RecentPackageVersions(..)
   , AddPackageResult(..)
   , VersionUpload(..)
+  , IndexFile(..)
   ) where
 
 import Distribution.Server.Framework (AbstractStateComponent, MemSize(..), memSize2)
-import Distribution.Server.Features.Core.Types (AddPackageResult(..), VersionUpload(..))
+import Distribution.Server.Features.Core.Types (AddPackageResult(..), IndexFile(..), VersionUpload(..))
 import Distribution.Server.Packages.Index (TarIndexEntry)
 import Distribution.Server.Packages.Types
 import Distribution.Server.Users.Types (UserId, UserName)
@@ -32,12 +33,13 @@ data Backend = Backend {
   }
 
 data Store = Store {
-    -- | Every package version.
-    allPackages            :: forall m. MonadIO m => m [PkgInfo]
-    -- | Every package version and the update log, read from the same state of
-    -- the package database. This is everything the index tarball is built
-    -- from.
-  , allPackagesAndUpdateLog :: forall m. MonadIO m => m ([PkgInfo], [TarIndexEntry])
+    -- | Run an action for each file of the incremental index, in order, all from
+    -- the same state of the package database. The index is large, so a backend
+    -- should not have all of it in memory at once.
+    forIndexFiles          :: forall m. MonadIO m => (IndexFile -> IO ()) -> m ()
+    -- | Run an action for the latest revision of every package version, ordered
+    -- by name and then by version. The same goes for this.
+  , forLatestRevisions     :: forall m. MonadIO m => (PackageId -> MetadataRevision -> IO ()) -> m ()
   , lookupPackageName      :: forall m. MonadIO m => PackageName -> m [PkgInfo]
   , lookupPackageId        :: forall m. MonadIO m => PackageId -> m (Maybe PkgInfo)
     -- | The given packages that exist, with all their versions.

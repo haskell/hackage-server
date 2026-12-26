@@ -44,8 +44,8 @@ import Control.DeepSeq
 
 -- | The index tarball
 --
--- We cache the compressed and uncompressed incremental tarball, as well as
--- the compressed legacy tarball for cabal's benefit
+-- We have the compressed and uncompressed incremental tarball, as well as
+-- the compressed legacy tarball for cabal's benefit, as files on disk
 data IndexTarballInfo = IndexTarballInfo {
       indexTarballLegacyGz :: !TarballCompressed
     , indexTarballIncremUn :: !TarballUncompressed
@@ -53,7 +53,7 @@ data IndexTarballInfo = IndexTarballInfo {
     }
 
 data TarballUncompressed = TarballUncompressed {
-      tarContent    :: !BS.Lazy.ByteString
+      tarFile       :: !FilePath
     , tarLength     :: !Int
     , tarHashMD5    :: !MD5Digest
     , tarHashSHA256 :: !SHA256Digest
@@ -61,38 +61,12 @@ data TarballUncompressed = TarballUncompressed {
     }
 
 data TarballCompressed = TarballCompressed {
-      tarGzContent    :: !BS.Lazy.ByteString
+      tarGzFile       :: !FilePath
     , tarGzLength     :: !Int
     , tarGzHashMD5    :: !MD5Digest
     , tarGzHashSHA256 :: !SHA256Digest
     , tarGzModified   :: !UTCTime
     }
-
-mkTarballUncompressed :: UTCTime -> BS.Lazy.ByteString -> TarballUncompressed
-mkTarballUncompressed time indexTarball = TarballUncompressed {
-      tarContent    = indexTarball
-    , tarLength     = indexTarballLen
-    , tarHashMD5    = indexTarballMD5
-    , tarHashSHA256 = indexTarballSHA256
-    , tarModified   = time
-    }
-  where
-    indexTarballLen    = fromIntegral $ BS.Lazy.length indexTarball
-    indexTarballMD5    = md5 indexTarball
-    indexTarballSHA256 = sha256 indexTarball
-
-mkTarballCompressed :: UTCTime -> BS.Lazy.ByteString -> TarballCompressed
-mkTarballCompressed time indexTarballGz = TarballCompressed {
-      tarGzContent    = indexTarballGz
-    , tarGzLength     = indexTarballGzLen
-    , tarGzHashMD5    = indexTarballGzMD5
-    , tarGzHashSHA256 = indexTarballGzSHA256
-    , tarGzModified   = time
-    }
-  where
-    indexTarballGzLen    = fromIntegral $ BS.Lazy.length indexTarballGz
-    indexTarballGzMD5    = md5 indexTarballGz
-    indexTarballGzSHA256 = sha256 indexTarballGz
 
 instance NFData IndexTarballInfo where
   rnf (IndexTarballInfo a b c) = rnf (a, b, c)
@@ -114,7 +88,7 @@ instance MemSize TarballCompressed where
 
 instance ToMessage TarballCompressed where
   toResponse TarballCompressed{..} =
-    mkResponseLen tarGzContent tarGzLength
+    mkFileResponse tarGzFile tarGzLength
       [ ("Content-Type", "application/x-gzip")
       , ("Content-MD5",   formatMD5Digest tarGzHashMD5)
       , ("Last-modified", formatLastModifiedTime tarGzModified)
@@ -122,7 +96,7 @@ instance ToMessage TarballCompressed where
 
 instance ToMessage TarballUncompressed where
   toResponse TarballUncompressed{..} =
-    mkResponseLen tarContent tarLength
+    mkFileResponse tarFile tarLength
       [ ("Content-Type", "application/x-tar")
       , ("Content-MD5",   formatMD5Digest tarHashMD5)
       , ("Last-modified", formatLastModifiedTime tarModified)
@@ -243,6 +217,18 @@ mkResponse bs headers = Response {
     rsFlags   = nullRsFlags,
     rsBody    = bs,
     rsValidator = Nothing
+  }
+
+-- | Serve a file on disk, without reading it into memory.
+mkFileResponse :: FilePath -> Int -> [(String, String)] -> Response
+mkFileResponse path len headers = SendFile {
+    rsCode      = 200,
+    rsHeaders   = mkHeaders (("Content-Length", show len) : headers),
+    rsFlags     = nullRsFlags { rsfLength = NoContentLength },
+    rsValidator = Nothing,
+    sfFilePath  = path,
+    sfOffset    = 0,
+    sfCount     = fromIntegral len
   }
 
 mkResponseLen :: BS.Lazy.ByteString -> Int -> [(String, String)] -> Response

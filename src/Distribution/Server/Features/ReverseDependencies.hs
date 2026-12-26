@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DeriveGeneric, RankNTypes, NamedFieldPuns, RecordWildCards #-}
 module Distribution.Server.Features.ReverseDependencies (
     ReverseCount(..),
@@ -14,6 +15,8 @@ import Distribution.Server.Features.Core
 import Distribution.Server.Features.PreferredVersions
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
 import Distribution.Server.Packages.PackageIndex (PackageIndex)
+import Control.DeepSeq (force)
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Distribution.Server.Packages.Types (PkgInfo)
 import Distribution.Server.Features.ReverseDependencies.State
 import Distribution.Package
@@ -83,13 +86,16 @@ initReverseFeature :: ServerEnv
 initReverseFeature _ = do
     updateReverse <- newHook
 
-    return $ \CoreFeature{ queryGetPackageIndex, queryLookupPackageName, queryLookupPackageNames
+    return $ \CoreFeature{ queryForLatestRevisions, queryLookupPackageName, queryLookupPackageNames
                          , queryAllPackageNames, packageChangeHook }
              VersionsFeature{queryLookupPreferredInfos} -> do
-      -- Building the reverse dependency graph reads every package, so this
-      -- needs the whole index.
-      idx <- queryGetPackageIndex
-      memState <- newMemStateWHNF $ constructReverseIndex idx
+      -- Get just the dependencies from each cabal file, so that the files
+      -- do not stay in memory.
+      depsRef <- newIORef Map.empty
+      queryForLatestRevisions $ \pkgid revision -> do
+        let !deps = force (getRevisionDeps revision)
+        modifyIORef' depsRef (Map.insert pkgid deps)
+      memState <- newMemStateWHNF . constructReverseIndexFrom =<< readIORef depsRef
 
       let feature = reverseFeature queryLookupPackageNames queryAllPackageNames
                                    queryLookupPreferredInfos memState updateReverse

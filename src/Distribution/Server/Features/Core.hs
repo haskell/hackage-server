@@ -25,7 +25,6 @@ module Distribution.Server.Features.Core (
   ) where
 
 -- stdlib
-import qualified Codec.Compression.GZip                             as GZip
 import           Data.Aeson                                         (Value (..), toJSON)
 import qualified Data.Aeson.Key                                     as Key
 import qualified Data.Aeson.KeyMap                                  as KeyMap
@@ -49,7 +48,7 @@ import           Distribution.Server.Framework
 import qualified Distribution.Server.Framework.BlobStorage          as BlobStorage
 import qualified Distribution.Server.Framework.ResponseContentTypes as Resource
 import           Distribution.Server.Packages.Index                 (TarIndexEntry (..))
-import qualified Distribution.Server.Packages.Index                 as Packages.Index
+import qualified Distribution.Server.Packages.IndexTarballs         as IndexTarballs
 import           Distribution.Server.Packages.PackageIndex          (PackageIndex)
 import qualified Distribution.Server.Packages.PackageIndex          as PackageIndex
 import           Distribution.Server.Packages.Types
@@ -74,8 +73,6 @@ data CoreFeature = CoreFeature {
     coreResource :: CoreResource,
 
     -- Queries
-    -- | Retrieves the entire main package index.
-    queryGetPackageIndex :: forall m. MonadIO m => m (PackageIndex PkgInfo),
 
     -- | Retrieves all versions of a package.
     queryLookupPackageName :: forall m. MonadIO m => PackageName -> m [PkgInfo],
@@ -111,6 +108,11 @@ data CoreFeature = CoreFeature {
     -- | Retrieves the latest revision of every package version, without its
     -- cabal file, ordered by name and then by version.
     queryLatestRevisions :: forall m. MonadIO m => m [Store.VersionUpload],
+
+    -- | Runs an action for the latest revision of every package version,
+    -- ordered by name and then by version, without having all of them in
+    -- memory at once.
+    queryForLatestRevisions :: forall m. MonadIO m => (PackageId -> MetadataRevision -> IO ()) -> m (),
 
     -- | Retrieves the original upload of every package version and the latest
     -- revision of those with more than one, both newest first.
@@ -382,7 +384,7 @@ coreFeature :: ServerEnv
             -> ( CoreFeature
                , IO IndexTarballInfo )
 
-coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
+coreFeature ServerEnv{serverBlobStore = store, serverStateDir} UserFeature{..}
             Store.Backend{backendStore = packagesStore, backendState} cacheIndexTarball
             packageChangeHook
             preIndexUpdateHook
@@ -502,9 +504,6 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
 
     -- Queries
     --
-    queryGetPackageIndex :: MonadIO m => m (PackageIndex PkgInfo)
-    queryGetPackageIndex = PackageIndex.fromList <$> Store.allPackages packagesStore
-
     queryLookupPackageName :: MonadIO m => PackageName -> m [PkgInfo]
     queryLookupPackageName = Store.lookupPackageName packagesStore
 
@@ -534,6 +533,9 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
 
     queryLatestRevisions :: MonadIO m => m [Store.VersionUpload]
     queryLatestRevisions = Store.latestRevisions packagesStore
+
+    queryForLatestRevisions :: MonadIO m => (PackageId -> MetadataRevision -> IO ()) -> m ()
+    queryForLatestRevisions = Store.forLatestRevisions packagesStore
 
     queryRecentPackageVersions :: MonadIO m => m Store.RecentPackageVersions
     queryRecentPackageVersions = Store.recentPackageVersions packagesStore
@@ -646,37 +648,18 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
     --
     getIndexTarball :: IO IndexTarballInfo
     getIndexTarball = do
-      time  <- getCurrentTime
-      (pkgs, updateLog) <- Store.allPackagesAndUpdateLog packagesStore
-      let index = PackageIndex.fromList pkgs
+      time <- getCurrentTime
       -- note, changes to users here don't automatically propagate
-      userIdToName <- queryUserNamesFor (nubOrd (map pkgLatestUploadUser pkgs))
-      let legacyTarball = Packages.Index.writeLegacy
-                            userIdToName
-                            (Packages.Index.legacyExtras updateLog)
-                            index
-          incremTarball = Packages.Index.writeIncremental
-                            index
-                            updateLog
-          -- We use the standard compression for the legacy tarball so that the
-          -- legacy tarball is identical to what we served before the intro of
-          -- the incremental tarball. For the incremental tarball however we
-          -- use maximum compression; this is more important here because the
-          -- ordering of the incremental tarball is less compression friendly.
-          legacyTarballGz = GZip.compress
-                              legacyTarball
-          incremTarballGz = GZip.compressWith
-                              GZip.defaultCompressParams {
-                                  GZip.compressLevel = GZip.bestCompression
-                                }
-                              incremTarball
-          -- lazy construction, since it's forced by the async cache
-          resourceInfo = IndexTarballInfo {
-              indexTarballLegacyGz = mkTarballCompressed   time legacyTarballGz
-            , indexTarballIncremUn = mkTarballUncompressed time incremTarball
-            , indexTarballIncremGz = mkTarballCompressed   time incremTarballGz
-            }
-      return resourceInfo
+      uploaders <- map (uploadInfoUser . Store.versionUploadInfo) <$> queryLatestRevisions
+      userIdToName <- queryUserNamesFor (nubOrd uploaders)
+      IndexTarballs.writeIndexTarballs indexTarballDir time IndexTarballs.IndexSource {
+          IndexTarballs.sourceIndexFiles      = Store.forIndexFiles packagesStore
+        , IndexTarballs.sourceLatestRevisions = Store.forLatestRevisions packagesStore
+        , IndexTarballs.sourceUserIdToName    = userIdToName
+        }
+
+    indexTarballDir :: FilePath
+    indexTarballDir = serverStateDir </> "index"
 
     ------------------------------------------------------------------------------
     packageError :: [MessageSpan] -> ServerPartE a

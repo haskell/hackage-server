@@ -1,26 +1,21 @@
-{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE PatternSynonyms #-}  -- for importing constructors
 {-# LANGUAGE TemplateHaskell #-}
 
 module Distribution.Server.Packages.Index (
-    writeIncremental,
     TarIndexEntry(..),
-    legacyExtras,
-    writeLegacy,
+    incrementalEntry,
+    legacyEntry,
+    legacyExtraEntry,
   ) where
 
 import qualified Codec.Archive.Tar       as Tar
 import qualified Codec.Archive.Tar.Entry as Tar
-import Distribution.Server.Packages.PackageIndex (PackageIndex)
-import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
 import Distribution.Server.Framework.MemSize
 
+import Distribution.Server.Features.Core.Types (IndexFile(..))
 import Distribution.Server.Packages.Types
-         ( CabalFileText(..), PkgInfo(..), UploadInfo(..), MetadataRevision(..)
-         , TarballRevIx, MetadataRevIx
-         , pkgSpecificRevision
-         , pkgLatestCabalFileText, pkgLatestUploadInfo
-         )
+         ( CabalFileText(..), UploadInfo(..), MetadataRevision(..)
+         , TarballRevIx, MetadataRevIx )
 import Distribution.Server.Packages.Metadata
 import Distribution.Server.Users.Types
          ( UserId(..), UserName(..) )
@@ -29,7 +24,7 @@ import Distribution.Text
          ( display )
 import Distribution.Types.PackageName
 import Distribution.Package
-         ( Package, PackageId, packageName, packageVersion )
+         ( PackageId, packageName, packageVersion )
 import Data.Time.Clock
          ( UTCTime )
 import Data.Time.Clock.POSIX
@@ -37,11 +32,8 @@ import Data.Time.Clock.POSIX
 import Data.Int (Int64)
 import Data.SafeCopy (base, deriveSafeCopy)
 
-import Data.Map (Map)
-import qualified Data.Map as Map
 import Data.ByteString.Lazy (LazyByteString, fromStrict)
 import System.FilePath.Posix
-import Data.Maybe (mapMaybe)
 
 
 -- | Entries used to construct the contents of the hackage index tarball
@@ -82,50 +74,22 @@ instance MemSize TarIndexEntry where
 
 deriveSafeCopy 0 'base ''TarIndexEntry
 
--- Construct, with the specified user database, extra top-level files, and
--- a package index, an index tarball. This tarball has the modification times
--- and uploading users built-in.
-
-writeIncremental :: PackageIndex PkgInfo -> [TarIndexEntry] -> LazyByteString
-writeIncremental pkgs =
-    Tar.write . mapMaybe mkTarEntry
+-- | A file of the incremental index as an entry of its tarball. It has the
+-- modification time and uploading user from the update log.
+incrementalEntry :: IndexFile -> Maybe Tar.Entry
+incrementalEntry file = case file of
+    IndexCabalFile pkgid time userid username cabalfile ->
+      setTimeAndOwner time userid username <$>
+        fileEntry (cabalFilePath pkgid) (fromStrict (cabalFileByteString cabalfile))
+    IndexPackageMetadata pkgid revision time tarball ->
+      let (path, content) = computePkgMetadata pkgid revision tarball
+      in setTimeAndOwner time (UserId 0) (UserName "Hackage") <$> fileEntry path content
+    IndexExtraFile path time content ->
+      setTimeAndOwner time (UserId 0) (UserName "Hackage") <$> fileEntry path content
   where
-    -- This should never return Nothing, it'd be an internal error but just
-    -- in case we'll skip them
-    mkTarEntry :: TarIndexEntry -> Maybe Tar.Entry
-
-    mkTarEntry (CabalFileEntry pkgid revno timestamp userid username) = do
-        pkginfo   <- PackageIndex.lookupPackageId pkgs pkgid
-        cabalfile <- fmap (cabalFileByteString . metaRevCabalFile) $
-                     pkgSpecificRevision pkginfo revno
-        tarPath   <- either (const Nothing) Just $
-                     Tar.toTarPath False fileName
-        let !tarEntry = addTimestampAndOwner timestamp userid username $
-                          Tar.fileEntry tarPath $ fromStrict cabalfile
-        return tarEntry
-      where
-        pkgname = unPackageName (packageName pkgid)
-        fileName = pkgname </> display (packageVersion pkgid)
-                           </> pkgname <.> "cabal"
-
-    mkTarEntry (MetadataEntry pkgid revno timestamp) = do
-        pkginfo <- PackageIndex.lookupPackageId pkgs pkgid
-        let (filePath, content) = computePkgMetadata pkginfo revno
-        tarPath <- either (const Nothing) Just $ Tar.toTarPath False filePath
-        let !tarEntry = addTimestampAndOwner timestamp (UserId 0) (UserName "Hackage") $
-                          Tar.fileEntry tarPath content
-        return tarEntry
-
-    mkTarEntry (ExtraEntry fileName content timestamp) = do
-      tarPath <- either (const Nothing) Just $
-                  Tar.toTarPath False fileName
-      let !tarEntry = addTimestampAndOwner timestamp (UserId 0) (UserName "Hackage") $
-                        Tar.fileEntry tarPath content
-      return tarEntry
-
-    addTimestampAndOwner timestamp (UserId uid) (UserName username) entry =
+    setTimeAndOwner time (UserId uid) (UserName username) entry =
       entry {
-        Tar.entryTime      = utcToUnixTime timestamp,
+        Tar.entryTime      = utcToUnixTime time,
         Tar.entryOwnership = Tar.Ownership {
           Tar.ownerName = username,
           Tar.groupName = "Hackage",
@@ -134,88 +98,43 @@ writeIncremental pkgs =
         }
       }
 
-utcToUnixTime :: UTCTime -> Int64
-utcToUnixTime = truncate . utcTimeToPOSIXSeconds
-
--- | Extract legacy entries
-legacyExtras :: [TarIndexEntry] -> Map String (LazyByteString, UTCTime)
-legacyExtras = go Map.empty
-  where
-    -- Later entries in the update log will override earlier ones. This is
-    -- intentional.
-    go :: Map String (LazyByteString, UTCTime)
-       -> [TarIndexEntry]
-       -> Map String (LazyByteString, UTCTime)
-    go acc [] = acc
-    go acc (ExtraEntry fp bs time : es) =
-       let acc' = Map.insert fp (bs, time) acc
-       in go acc' es
-
-    -- CabalFileEntry simply points into the package DB. It is here only to
-    -- record the order in which things were added, as well as the original
-    -- username; it's not important for the legacy index, which will just
-    -- extract the latest cabal files directly from the package DB.
-    go acc (CabalFileEntry{} : es) = go acc es
-
-    -- The legacy index does not contain the TUF metadata
-    go acc (MetadataEntry{} : es) = go acc es
-
--- | Write tarball in legacy format
+-- | The latest revision of a package version as an entry of the legacy index
+-- tarball, with the current name of the user who uploaded it.
 --
--- "Legacy format" here refers to prior to the introduction of the incremental
--- index, and contains the packages in order of packages/versions (for better
--- compression), contains at most one preferred-version per package (important
--- because of a bug in cabal which would otherwise merge all preferred-versions
--- files for a package), and does not contain the TUF files.
-writeLegacy :: (UserId -> UserName) -> Map String (LazyByteString, UTCTime) -> PackageIndex PkgInfo -> LazyByteString
-writeLegacy userIdToName =
-    writeLegacyAux (fromStrict . cabalFileByteString . pkgLatestCabalFileText) setModTime
-  . extraEntries
+-- \"Legacy\" here refers to prior to the introduction of the incremental
+-- index. That tarball contains the packages in order of packages\/versions
+-- (for better compression), after at most one preferred-version per package
+-- (important because of a bug in cabal which would otherwise merge all
+-- preferred-versions files for a package), and does not contain the TUF files.
+legacyEntry :: (UserId -> UserName) -> PackageId -> MetadataRevision -> Maybe Tar.Entry
+legacyEntry userIdToName pkgid (MetadataRevision cabalfile (UploadInfo time userid)) =
+    setTimeAndOwner <$> fileEntry (cabalFilePath pkgid) (fromStrict (cabalFileByteString cabalfile))
   where
-    setModTime pkgInfo entry =
-      let (UploadInfo utime uuser) = pkgLatestUploadInfo pkgInfo in
+    setTimeAndOwner entry =
       entry {
-        Tar.entryTime      = utcToUnixTime utime,
+        Tar.entryTime      = utcToUnixTime time,
         Tar.entryOwnership = Tar.Ownership {
-          Tar.ownerName = userName uuser,
+          Tar.ownerName = display (userIdToName userid),
           Tar.groupName = "Hackage",
           Tar.ownerId = 0,
           Tar.groupId = 0
         }
       }
 
-    userName = display . userIdToName
+-- | An extra file as an entry of the legacy index tarball.
+legacyExtraEntry :: FilePath -> UTCTime -> LazyByteString -> Maybe Tar.Entry
+legacyExtraEntry path time content =
+    (\entry -> entry { Tar.entryTime = utcToUnixTime time }) <$> fileEntry path content
 
-    extraEntries :: Map FilePath (LazyByteString, UTCTime) -> [Tar.Entry]
-    extraEntries emap = do
-        (path, (entry, mtime)) <- Map.toList emap
-        Right tarPath <- return $ Tar.toTarPath False path
-        return $ (Tar.fileEntry tarPath entry) { Tar.entryTime = utcToUnixTime mtime }
+fileEntry :: FilePath -> LazyByteString -> Maybe Tar.Entry
+fileEntry path content = case Tar.toTarPath False path of
+    Left _        -> Nothing
+    Right tarPath -> Just (Tar.fileEntry tarPath content)
 
--- | Create an uncompressed tar repository index file as a 'LazyByteString'.
---
--- Takes a couple functions to turn a package into a tar entry. Extra
--- entries are also accepted.
---
--- This used to live in Distribution.Server.Util.Index.
---
-writeLegacyAux :: Package pkg
-               => (pkg -> LazyByteString)
-               -> (pkg -> Tar.Entry -> Tar.Entry)
-               -> [Tar.Entry]
-               -> PackageIndex pkg
-               -> LazyByteString
-writeLegacyAux externalPackageRep updateEntry extras =
-  Tar.write . (extras++) . map entry . PackageIndex.allPackages
+cabalFilePath :: PackageId -> FilePath
+cabalFilePath pkgid = pkgname </> display (packageVersion pkgid) </> pkgname <.> "cabal"
   where
-    -- entry :: pkg -> Maybe Tar.Entry
-    entry pkg =
-                  updateEntry pkg
-                . Tar.fileEntry tarPath
-                $ cabalText
-      where
-        Right tarPath = Tar.toTarPath False fileName
-        name = unPackageName $ packageName pkg
-        fileName = name </> display (packageVersion pkg)
-                        </> name <.> "cabal"
-        cabalText = externalPackageRep pkg
+    pkgname = unPackageName (packageName pkgid)
+
+utcToUnixTime :: UTCTime -> Int64
+utcToUnixTime = truncate . utcTimeToPOSIXSeconds
