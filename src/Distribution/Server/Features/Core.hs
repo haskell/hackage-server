@@ -30,6 +30,7 @@ import qualified Data.Aeson.Key                                     as Key
 import qualified Data.Aeson.KeyMap                                  as KeyMap
 import           Data.Map                                           (Map)
 import           Data.ByteString.Lazy                               (LazyByteString, fromStrict)
+import           Data.Either                                        (isRight)
 import qualified Data.Foldable                                      as Foldable
 import qualified Data.Text                                          as Text
 import           Data.Time.Clock                                    (UTCTime, getCurrentTime)
@@ -118,10 +119,10 @@ data CoreFeature = CoreFeature {
     -- of these.
     --
     -- If a package was able to be newly added, runs a `PackageChangeAdd` hook
-    -- when done and returns True.
+    -- when done and returns `Right`.
     updateAddPackage         :: forall m. MonadIO m => PackageId ->
                                 CabalFileText -> UploadInfo ->
-                                Maybe PkgTarball -> m Bool,
+                                Maybe PkgTarball -> m (Either AddPackageError ()),
     -- | Deletes a version of an existing package, deleting the package if it
     -- was the last version.
     --
@@ -516,7 +517,7 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
     --
     updateAddPackage :: MonadIO m => PackageId
                      -> CabalFileText -> UploadInfo
-                     -> Maybe PkgTarball -> m Bool
+                     -> Maybe PkgTarball -> m (Either AddPackageError ())
     updateAddPackage pkgid cabalFile uploadinfo@(UploadInfo _ uid) mtarball = logTiming maxBound ("updateAddPackage " ++ display pkgid) $ do
       muserInfo <- queryLookupUserId uid
       let Just userInfo = muserInfo
@@ -524,17 +525,16 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
       let pkginfo = Acid.mkPackageInfo pkgid cabalFile uploadinfo mtarball
       additionalEntries <- concat `liftM` runHook preIndexUpdateHook  (PackageChangeAdd pkginfo)
 
-      successFlag <- Store.addPackage packagesStore
-                       pkginfo
-                       uploadinfo
-                       (userName userInfo)
-                       additionalEntries
+      addResult <- Store.addPackage packagesStore
+                    pkginfo
+                    uploadinfo
+                    (userName userInfo)
+                    additionalEntries
 
-      loginfo maxBound ("updateState(AddPackage3," ++ display pkgid ++ ") -> " ++ show successFlag)
-      if successFlag
-        then runHook_ packageChangeHook (PackageChangeAdd pkginfo)
-        else return ()
-      return successFlag
+      loginfo maxBound ("updateState(AddPackage3," ++ display pkgid ++ ") -> " ++ show addResult)
+      when (isRight addResult) $
+        runHook_ packageChangeHook (PackageChangeAdd pkginfo)
+      return addResult
 
     updateDeletePackage :: MonadIO m => PackageId -> m Bool
     updateDeletePackage pkgid = logTiming maxBound ("updateDeletePackage " ++ display pkgid) $ do

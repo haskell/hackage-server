@@ -55,8 +55,9 @@ acidStore env verbosity freshDB stateDir = do
                                               . filter ((> 1) . pkgNumRevisions)
                                               $ versions
                                         }
-        , addPackage             = \pkginfo uploadinfo username entries ->
-                                     updateState packagesState (Acid.AddPackage3 pkginfo uploadinfo username entries)
+        , addPackage             = \pkginfo uploadinfo username entries -> do
+                                     added <- updateState packagesState (Acid.AddPackage3 pkginfo uploadinfo username entries)
+                                     return (if added then Right () else Left PackageVersionExists)
         , deletePackage          = \pkgid ->
                                      updateState packagesState (Acid.DeletePackage pkgid)
         , addPackageRevision     = \pkgid cabalfile uploadinfo username ->

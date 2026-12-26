@@ -453,19 +453,20 @@ candidatesFeature ServerEnv{serverBlobStore = store}
           time <- liftIO getCurrentTime
           let uploadInfo = UploadInfo time uid
               getTarball (tarball, _uploadInfo, _revNo) = tarball
-          success <- updateAddPackage (packageId candidate)
-                                      (pkgLatestCabalFileText pkgInfo)
-                                      uploadInfo
-                                      (fmap getTarball $ pkgLatestTarball pkgInfo)
+          addResult <- updateAddPackage (packageId candidate)
+                                        (pkgLatestCabalFileText pkgInfo)
+                                        uploadInfo
+                                        (fmap getTarball $ pkgLatestTarball pkgInfo)
           --FIXME: share code here with upload
           -- currently we do not create the initial maintainer group etc.
-          if success
-            then do
+          case addResult of
+            Right () -> do
               -- delete when requested: "moving" the resource
               -- should this be required? (see notes in PackageCandidatesResource)
               when doDelete $ Store.deleteCandidate candidatesStore (packageId candidate)
               return uresult
-            else errForbidden "Publish failed" (addPackageErrorMessage (packageId candidate) PackageVersionExists)
+            Left err ->
+              errForbidden "Publish failed" (addPackageErrorMessage (packageId candidate) err)
 
 
     -- | Helper function for publishCandidate that ensures it's safe to insert into the main index.

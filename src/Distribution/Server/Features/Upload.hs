@@ -282,9 +282,9 @@ uploadFeature ServerEnv{serverBlobStore = store}
             pkgid      = packageId pkg
             cabalfile  = CabalFileText $ toStrict pkgStr
             uploadinfo = UploadInfo now uid
-        success <- updateAddPackage pkgid cabalfile uploadinfo (Just tarball)
-        if success
-          then do
+        addResult <- updateAddPackage pkgid cabalfile uploadinfo (Just tarball)
+        case addResult of
+          Right () -> do
              -- make package maintainers group for new package
             let existedBefore = packageExists pkgIndex pkgid
             when (not existedBefore) $ do
@@ -295,7 +295,7 @@ uploadFeature ServerEnv{serverBlobStore = store}
             runHook_ packageUploaded pkgid
             return uresult
           -- this is already checked in processUpload, and race conditions are highly unlikely but imaginable
-          else errForbidden "Upload failed" (addPackageErrorMessage pkgid PackageVersionExists)
+          Left err -> errForbidden "Upload failed" (addPackageErrorMessage pkgid err)
 
     -- This is a processing function for extractPackage that checks upload-specific requirements.
     -- Does authentication, though not with requirePackageAuth, because it has to be IO.
