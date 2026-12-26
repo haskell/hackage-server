@@ -32,6 +32,7 @@ import Distribution.Types.Version (Version)
 import Distribution.Utils.ShortText (fromShortText)
 
 import Control.Concurrent
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import qualified Data.List.NonEmpty as NE
 import Data.Maybe (mapMaybe)
 import Data.Map (Map)
@@ -130,6 +131,7 @@ initListFeature :: ServerEnv
                     -> IO ListFeature)
 initListFeature _env = do
     itemCache  <- newMemStateWHNF Map.empty
+    itemsBuilt <- newIORef False
     itemUpdate <- newHook
 
     return $ \core@CoreFeature{..}
@@ -143,7 +145,7 @@ initListFeature _env = do
 
       let (feature, modifyItem, updateDesc) =
             listFeature core revs download votesf tagsf versions users uploads
-                        itemCache itemUpdate
+                        itemCache itemsBuilt itemUpdate
 
       registerHookJust packageChangeHook isPackageChangeAny $ \(pkgid, _) ->
         updateDesc (packageName pkgid)
@@ -211,6 +213,7 @@ listFeature :: CoreFeature
             -> UserFeature
             -> UploadFeature
             -> MemState (Map PackageName PackageItem)
+            -> IORef Bool -- ^ whether that has been filled in yet
             -> Hook (Set PackageName) ()
             -> (ListFeature,
                 PackageName -> (PackageItem -> PackageItem) -> IO (),
@@ -224,7 +227,7 @@ listFeature CoreFeature{..}
             VersionsFeature{..}
             UserFeature{..}
             UploadFeature{..}
-            itemCache itemUpdate
+            itemCache itemsBuilt itemUpdate
   = (ListFeature{..}, modifyItem, updateDesc)
   where
     listFeatureInterface = (emptyHackageFeature "list") {
@@ -241,14 +244,22 @@ listFeature CoreFeature{..}
       where itemsCache = do
                 items <- constructItemIndex
                 writeMemState itemCache items
+                writeIORef itemsBuilt True
+                -- Pages made of the items may have been cached already
+                runHook_ itemUpdate (Map.keysSet items)
             periodicDownloadRefresh = forever $ do
                 --FIXME: don't do this if nothing has changed!
                 threadDelay (30 * 60 * 1000000) -- 30 minutes
                 refreshDownloads
 
+    -- While the server starts, other features compute things like tags for
+    -- all packages. There are no items to change yet then, and once there are
+    -- they take all of that into account.
     modifyItem pkgname token = do
+        built <- readIORef itemsBuilt
         hasItem <- fmap (Map.member pkgname) $ readMemState itemCache
         case hasItem of
+            _ | not built -> return ()
             True  -> modifyMemState itemCache $ Map.adjust token pkgname
             False -> do
                 pkgs <- queryLookupPackageName pkgname

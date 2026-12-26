@@ -127,7 +127,6 @@ mkRevFeat pkgs = do
   memState <- newMemStateWHNF constructed
   pure $
     reverseFeature
-    (pure idx)
     (\names -> pure $ Map.fromList
        [ (name, versions)
        | name <- names

@@ -13,7 +13,7 @@ import Distribution.Server.Framework
 import Distribution.Server.Features.Core
 import Distribution.Server.Features.PreferredVersions
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
-import Distribution.Server.Packages.PackageIndex (PackageIndex, allPackagesByNameNE)
+import Distribution.Server.Packages.PackageIndex (PackageIndex)
 import Distribution.Server.Packages.Types (PkgInfo)
 import Distribution.Server.Features.ReverseDependencies.State
 import Distribution.Package
@@ -91,7 +91,7 @@ initReverseFeature _ = do
       idx <- queryGetPackageIndex
       memState <- newMemStateWHNF $ constructReverseIndex idx
 
-      let feature = reverseFeature queryGetPackageIndex queryLookupPackageNames queryAllPackageNames
+      let feature = reverseFeature queryLookupPackageNames queryAllPackageNames
                                    queryLookupPreferredInfos memState updateReverse
 
       registerHookJust packageChangeHook isPackageChangeAny $ \(pkgid, mpkginfo) ->
@@ -128,16 +128,14 @@ instance ToJSON Edge
 -- instance ToJSON JGraph
 -- instance ToJSON PackageName
 
-reverseFeature :: IO (PackageIndex PkgInfo)
-               -> ([PackageName] -> IO (Map.Map PackageName [PkgInfo]))
+reverseFeature :: ([PackageName] -> IO (Map.Map PackageName [PkgInfo]))
                -> IO [PackageName]
                -> ([PackageName] -> IO (Map.Map PackageName PreferredInfo))
                -> MemState ReverseIndex
                -> Hook [NE.NonEmpty PkgInfo] ()
                -> ReverseFeature
 
-reverseFeature queryGetPackageIndex
-               queryLookupPackageNames
+reverseFeature queryLookupPackageNames
                queryAllPackageNames
                queryLookupPreferredInfos
                reverseMemState
@@ -146,7 +144,6 @@ reverseFeature queryGetPackageIndex
   where
     reverseFeatureInterface = (emptyHackageFeature "reverse") {
         featureResources = map ($ reverseResource) []
-      , featurePostInit  = initReverseIndex
       , featureState     = []
       , featureCaches    = [
               CacheComponent {
@@ -155,13 +152,6 @@ reverseFeature queryGetPackageIndex
                }
              ]
       }
-
-    initReverseIndex :: IO ()
-    initReverseIndex = do
-            -- The hooks get every package, so this needs the whole index.
-            index <- liftIO queryGetPackageIndex
-            -- We build the proper index earlier, this just fires the reverse hooks
-            runHook_ reverseHook $ allPackagesByNameNE index
 
 
     reverseResource = fix $ \r -> ReverseResource
