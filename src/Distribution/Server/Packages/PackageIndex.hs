@@ -32,6 +32,7 @@ module Distribution.Server.Packages.PackageIndex (
 
     -- ** Precise lookups
     lookupPackageName,
+    lookupPackageIdsModuloCase,
     lookupPackageId,
     lookupPackageForId,
     lookupDependency,
@@ -56,6 +57,8 @@ import Distribution.Server.Util.Merge
 import Prelude hiding (lookup)
 import Control.Exception (assert)
 import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Map.Strict (Map)
 import qualified Data.Foldable as Foldable
 import Data.List (groupBy, find, isInfixOf)
@@ -64,7 +67,7 @@ import Data.SafeCopy
 
 import Distribution.Types.PackageName
 import Distribution.Package
-         ( PackageIdentifier(..)
+         ( PackageId, PackageIdentifier(..)
          , Package(..), packageName, packageVersion )
 import Distribution.Types.Dependency
 import Distribution.Version ( withinRange )
@@ -288,6 +291,16 @@ lookupPackageId index pkgid =
 --
 lookupPackageName :: Package pkg => PackageIndex pkg -> PackageName -> [pkg]
 lookupPackageName index name = lookup index name
+
+-- | The ids of every version of every package whose name equals the given one
+-- ignoring case, including the given name itself.
+--
+lookupPackageIdsModuloCase :: Package pkg => PackageIndex pkg -> PackageName -> Set PackageId
+lookupPackageIdsModuloCase (PackageIndex m) name =
+  Set.fromList [ packageId pkg | (pn, pkgs) <- Map.toList m
+                               , lowercase (unPackageName pn) == lname
+                               , pkg <- pkgs ]
+  where lname = lowercase (unPackageName name)
 
 -- | Search by name of a package identifier, and further select a version if possible.
 --

@@ -6,6 +6,8 @@ module Distribution.Server.Features.Core (
     CoreFeature(..),
     CoreResource(..),
     Store.RecentPackageVersions(..),
+    AddPackageError(..),
+    judgePackageAddition,
     initCoreFeature,
 
     -- * Change events
@@ -41,6 +43,7 @@ import           Distribution.Server.Prelude
 import           Distribution.Server.Features.Core.Acid             (acidStore)
 import qualified Distribution.Server.Features.Core.Store            as Store
 import qualified Distribution.Server.Features.Core.State            as Acid
+import           Distribution.Server.Features.Core.Types            (AddPackageError (..), judgePackageAddition)
 import           Distribution.Server.Features.Security.SHA256       (sha256)
 import           Distribution.Server.Features.Users
 import           Distribution.Server.Framework
