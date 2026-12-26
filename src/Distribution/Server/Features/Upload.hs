@@ -1,9 +1,10 @@
-{-# LANGUAGE RecursiveDo, RankNTypes, NamedFieldPuns, RecordWildCards #-}
+{-# LANGUAGE RecursiveDo, RankNTypes, NamedFieldPuns, RecordWildCards, LambdaCase #-}
 module Distribution.Server.Features.Upload (
     UploadFeature(..),
     UploadResource(..),
     initUploadFeature,
     UploadResult(..),
+    addPackageErrorMessage,
   ) where
 
 import Distribution.Server.Framework
@@ -17,21 +18,23 @@ import Distribution.Server.Features.Users
 import Distribution.Server.Packages.Types
 import qualified Distribution.Server.Users.Types as Users
 import qualified Distribution.Server.Users.Group as Group
-import Distribution.Server.Users.Group (UserGroup(..), GroupDescription(..), nullDescription)
+import Distribution.Server.Users.Group (UserGroup(..), GroupDescription(..), nullDescription, UserIdSet)
 import qualified Distribution.Server.Framework.BlobStorage as BlobStorage
 import qualified Distribution.Server.Packages.Unpack as Upload
 import Distribution.Server.Packages.PackageIndex (PackageIndex)
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
 
 import Data.Maybe (fromMaybe)
-import Data.List (dropWhileEnd, intersperse)
+import Data.List (intersperse)
+import Data.Map (Map)
+import qualified Data.Map as Map
+import qualified Data.Set as Set
 import Data.Time.Clock (getCurrentTime)
 import Data.Function (fix)
 import Data.ByteString.Lazy (LazyByteString, toStrict)
 
 import Distribution.Package
 import Distribution.PackageDescription (GenericPackageDescription)
-import Distribution.Version (Version, alterVersion)
 import Distribution.Text (display)
 import qualified Distribution.Server.Util.GZip as GZip
 
@@ -59,6 +62,11 @@ data UploadFeature = UploadFeature {
     uploadersGroup     :: UserGroup,
     -- | The group of maintainers for a given package.
     maintainersGroup   :: PackageName -> UserGroup,
+
+    -- | The maintainers of the packages whose name equals the given one modulo
+    -- case, for `judgePackageAddition`: of those in the index, and of the given
+    -- name itself, which may have maintainers before it has a package.
+    queryMaintainersModuloCase :: PackageIndex PkgInfo -> PackageName -> IO (Map PackageName UserIdSet),
 
     -- | Takes an upload request and, depending on the result of the
     -- passed-in function, either commits the uploaded tarball to the blob
@@ -169,6 +177,12 @@ uploadFeature ServerEnv{serverBlobStore = store}
    = ( UploadFeature {..}
      , trusteesGroupDescription, uploadersGroupDescription, maintainersGroupDescription)
    where
+    queryMaintainersModuloCase :: PackageIndex PkgInfo -> PackageName -> IO (Map PackageName UserIdSet)
+    queryMaintainersModuloCase pkgIndex name =
+        Map.fromList <$> mapM (\n -> (,) n <$> queryUserGroup (maintainersGroup n)) (Set.toList names)
+      where
+        names = Set.insert name (Set.map packageName (PackageIndex.lookupPackageIdsModuloCase pkgIndex name))
+
     uploadFeatureInterface = (emptyHackageFeature "upload") {
         featureDesc = "Support for package uploads, and define groups for trustees, uploaders, and package maintainers"
       , featureResources =
@@ -268,9 +282,11 @@ uploadFeature ServerEnv{serverBlobStore = store}
             pkgid      = packageId pkg
             cabalfile  = CabalFileText $ toStrict pkgStr
             uploadinfo = UploadInfo now uid
-        success <- updateAddPackage pkgid cabalfile uploadinfo (Just tarball)
-        if success
-          then do
+        -- checked again as it is added, in case of a concurrent upload
+        maintainers <- liftIO $ queryMaintainersModuloCase pkgIndex (packageName pkgid)
+        addResult <- updateAddPackage pkgid cabalfile uploadinfo (Just tarball) maintainers
+        case addResult of
+          Right () -> do
              -- make package maintainers group for new package
             let existedBefore = packageExists pkgIndex pkgid
             when (not existedBefore) $ do
@@ -280,8 +296,7 @@ uploadFeature ServerEnv{serverBlobStore = store}
 
             runHook_ packageUploaded pkgid
             return uresult
-          -- this is already checked in processUpload, and race conditions are highly unlikely but imaginable
-          else errForbidden "Upload failed" [MText "Package already exists."]
+          Left err -> errForbidden "Upload failed" (addPackageErrorMessage pkgid err)
 
     -- This is a processing function for extractPackage that checks upload-specific requirements.
     -- Does authentication, though not with requirePackageAuth, because it has to be IO.
@@ -289,81 +304,21 @@ uploadFeature ServerEnv{serverBlobStore = store}
     processUpload :: PackageIndex PkgInfo -> Users.UserId -> UploadResult -> IO (Maybe ErrorResponse)
     processUpload state uid res = do
         let pkg = packageId (uploadDesc res)
-        pkgGroup <- queryUserGroup (maintainersGroup (packageName pkg))
+            neighbours = PackageIndex.lookupPackageIdsModuloCase state (packageName pkg)
         ugroup <- queryUserGroup uploadersGroup
-        case () of
-          _ | not (uid `Group.member` ugroup)
-           -> uploadError notUploadersGroup
-
-            | packageExists state pkg && not (uid `Group.member` pkgGroup)
-           -> uploadError (notMaintainer pkg)
-
-            | not (Group.null pkgGroup) && not (uid `Group.member` pkgGroup)
-           -> uploadError (notMaintainer pkg)
-
-            | packageIdExists state pkg
-           -> uploadError versionExists
-
-            | packageIdExistsModuloNormalisedVersion state pkg
-           -> uploadError normVerExists
-
-            | otherwise
-              -- check for new packages that case-clash with existing ones
-           -> case (packageExists state pkg, PackageIndex.searchByName state (unPackageName . pkgName $ pkg)) of
-                (False,PackageIndex.Unambiguous (mp:_)) -> do
-                      group <- (queryUserGroup . maintainersGroup . packageName) mp
-                      if not $ uid `Group.member` group
-                         then uploadError (caseClash [mp])
-                         else return Nothing
-
-                (False,PackageIndex.Ambiguous mps) -> do
-                      let matchingPackages = concatMap (take 1) mps
-                      groups <- mapM (queryUserGroup . maintainersGroup . packageName) matchingPackages
-                      if not . any (uid `Group.member`) $ groups
-                         then uploadError (caseClash matchingPackages)
-                         else return Nothing
-
-                _ -> return Nothing
+        maintainers <- queryMaintainersModuloCase state (packageName pkg)
+        return $
+          if not (uid `Group.member` ugroup)
+            then uploadError notUploadersGroup
+            else case judgePackageAddition uid maintainers neighbours pkg of
+              Left err -> uploadError (addPackageErrorMessage pkg err)
+              Right () -> Nothing
       where
-        uploadError = return . Just . ErrorResponse 403 [] "Upload failed"
-        versionExists = [ MText $
-                        "This version of the package has already been uploaded.\n\nAs a matter of "
-                     ++ "policy we do not allow package tarballs to be changed after a release "
-                     ++ "(so we can guarantee stable md5sums etc). The usual recommendation is "
-                     ++ "to upload a new version, and if necessary blacklist the existing one. "
-                     ++ "In extraordinary circumstances, contact the administrators."
-                     ]
-        normVerExists = [ MText $
-                        "A version of the package has already been uploaded that differs only in "
-                     ++ "trailing zeros.\n\nAs a matter of policy, to avoid confusion, we no "
-                     ++ "longer allow uploading different package versions that differ only "
-                     ++ "in trailing zeros. For example if version 1.2.0 has been uploaded then "
-                     ++ "version 1.2 cannot subsequently be upload. "
-                     ++ "If this is a major problem please contact the administrators."
-                     ]
-        notMaintainer pkg = [ MText $
-                        "You are not authorised to upload new versions of this package. The "
-                     ++ "package '" ++ display (packageName pkg) ++ "' exists already and you "
-                     ++ "are not a member of the maintainer group for this package.\n\n"
-                     ++ "If you believe you should be a member of the "
-                     , MLink "maintainer group for this package"
-                            ("/package/" ++ display (packageName pkg) ++ "/maintainers")
-                     , MText $  ", then ask an existing maintainer to add you to the group. If "
-                     ++ "this is a package name clash, please pick another name or talk to the "
-                     ++ "maintainers of the existing package."
-                     ]
+        uploadError = Just . ErrorResponse 403 [] "Upload failed"
         notUploadersGroup = [ MText $
                         "You are not an authorized package uploader. Please contact the server "
                      ++ "trustees to request to be added to the Uploaders group."
                      ]
-        caseClash pkgs = [MText
-                         "Package(s) with the same name as this package, modulo case, already exist: "
-                         ]
-                      ++ intersperse (MText ", ") [ MLink pn ("/package/" ++ pn)
-                                                  | pn <- map (display . packageName) pkgs ]
-                      ++ [MText $
-                         ".\n\nYou may only upload new packages which case-clash with existing packages "
-                      ++ "if you are a maintainer of one of the existing packages. Please pick another name."]
 
     -- This function generically extracts a package, useful for uploading, checking,
     -- and anything else in the standard user-upload pipeline.
@@ -408,23 +363,43 @@ uploadFeature ServerEnv{serverBlobStore = store}
                                     }
                     return (uid, res, tarball)
 
--- | Whether a particular version of package exists in the package index, but
--- where we consider versions with trailing 0s to be equivalent, e.g. 1.0
---
-packageIdExistsModuloNormalisedVersion :: (Package pkg, Package pkg')
-                                       => PackageIndex pkg -> pkg' -> Bool
-packageIdExistsModuloNormalisedVersion pkgs pkg =
-    elem (normalisedPackageId pkg)
-         (map normalisedPackageId
-              (PackageIndex.lookupPackageName pkgs (packageName pkg)))
-  where
-    normalisedPackageId :: Package pkg  => pkg -> PackageId
-    normalisedPackageId pkg' = case packageId pkg' of
-      PackageIdentifier name ver -> PackageIdentifier name (normaliseVersion ver)
-
-    normaliseVersion :: Version -> Version
-    normaliseVersion = alterVersion n
-      where
-        n vs' = case dropWhileEnd (== 0) vs' of
-            []   -> [0]
-            vs'' -> vs''
+-- | What to tell the uploader when a package version cannot be added.
+addPackageErrorMessage :: PackageId -> AddPackageError -> [MessageSpan]
+addPackageErrorMessage pkg = \case
+    NotPackageMaintainer ->
+      [ MText $
+          "You are not authorised to upload new versions of this package. The "
+       ++ "package '" ++ display (packageName pkg) ++ "' exists already and you "
+       ++ "are not a member of the maintainer group for this package.\n\n"
+       ++ "If you believe you should be a member of the "
+      , MLink "maintainer group for this package"
+              ("/package/" ++ display (packageName pkg) ++ "/maintainers")
+      , MText $
+          ", then ask an existing maintainer to add you to the group. If "
+       ++ "this is a package name clash, please pick another name or talk to the "
+       ++ "maintainers of the existing package."
+      ]
+    PackageVersionExists ->
+      [ MText $
+          "This version of the package has already been uploaded.\n\nAs a matter of "
+       ++ "policy we do not allow package tarballs to be changed after a release "
+       ++ "(so we can guarantee stable md5sums etc). The usual recommendation is "
+       ++ "to upload a new version, and if necessary blacklist the existing one. "
+       ++ "In extraordinary circumstances, contact the administrators."
+      ]
+    PackageVersionExistsModuloZeros ->
+      [ MText $
+          "A version of the package has already been uploaded that differs only in "
+       ++ "trailing zeros.\n\nAs a matter of policy, to avoid confusion, we no "
+       ++ "longer allow uploading different package versions that differ only "
+       ++ "in trailing zeros. For example if version 1.2.0 has been uploaded then "
+       ++ "version 1.2 cannot subsequently be upload. "
+       ++ "If this is a major problem please contact the administrators."
+      ]
+    PackageNameCaseClash names ->
+      [ MText "Package(s) with the same name as this package, modulo case, already exist: " ]
+      ++ intersperse (MText ", ") [ MLink pn ("/package/" ++ pn) | pn <- map display names ]
+      ++ [ MText $
+             ".\n\nYou may only upload new packages which case-clash with existing packages "
+          ++ "if you are a maintainer of one of the existing packages. Please pick another name."
+         ]
