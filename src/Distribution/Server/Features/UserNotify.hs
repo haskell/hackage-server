@@ -517,10 +517,7 @@ userNotifyFeature UserFeature{..}
 
         Store.setNotifyTime notifyStore now
 
-    collectAdminActions earlier now = do
-        aLog <- queryGetAdminLog
-        let isRecent (t,_,_,_) = t > earlier && t <= now
-        return $ filter isRecent $ aLog
+    collectAdminActions earlier now = queryAdminLogBetween earlier now
 
     collectDocReport earlier now = do
         rpts <- queryReportsBetween earlier now
