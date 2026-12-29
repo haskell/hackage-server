@@ -1,6 +1,8 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TemplateHaskell #-}
 module Distribution.Server.Features.Security.Types (
     SecurityStateFiles(..)
+  , rootMirrorsAndKeysChanged
   ) where
 
 import Data.SafeCopy (base, deriveSafeCopy)
@@ -29,3 +31,15 @@ deriveSafeCopy 0 'base      ''SecurityStateFiles
 
 instance MemSize SecurityStateFiles where
   memSize (SecurityStateFiles a b c d e f) = memSize6 a b c d e f
+
+-- | Whether the given root, mirrors and keys differ from the stored ones.
+rootMirrorsAndKeysChanged :: SecurityStateFiles
+                          -> Root -> Mirrors
+                          -> Some Sec.Key -> Some Sec.Key
+                          -> Bool
+rootMirrorsAndKeysChanged SecurityStateFiles{..}
+                          root mirrors snapshotKey timestampKey =
+    securityRoot         /= root
+ || securityMirrors      /= mirrors
+ || securitySnapshotKey  /= snapshotKey
+ || securityTimestampKey /= timestampKey
