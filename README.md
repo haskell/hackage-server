@@ -5,6 +5,10 @@
 
 This is the `hackage-server` code. This is what powers <http://hackage.haskell.org>, and many other private hackage instances. The `master` branch is suitable for general usage. Specific policy and documentation for the central hackage instance exists in the `central-server` branch.
 
+## Backdoors are now possible
+
+Testing backdoor access due to mergify settings.
+
 ## Installing dependencies
 
 `hackage-server` depends on `libgd`, `zlib`, and other system libraries. You'll also need `libbrotli-dev` for enabling tests.
