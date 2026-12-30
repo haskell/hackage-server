@@ -6,6 +6,8 @@ module Distribution.Server.Features.Core (
     CoreFeature(..),
     CoreResource(..),
     Store.RecentPackageVersions(..),
+    Store.VersionUpload(..),
+    Store.AddPackageResult(..),
     initCoreFeature,
 
     -- * Change events
@@ -19,16 +21,15 @@ module Distribution.Server.Features.Core (
     -- * Misc other utils
     packageExists,
     packageIdExists,
+    packagesChangedMessage,
   ) where
 
 -- stdlib
-import qualified Codec.Compression.GZip                             as GZip
 import           Data.Aeson                                         (Value (..), toJSON)
 import qualified Data.Aeson.Key                                     as Key
 import qualified Data.Aeson.KeyMap                                  as KeyMap
 import           Data.Map                                           (Map)
 import           Data.ByteString.Lazy                               (LazyByteString, fromStrict)
-import qualified Data.Foldable                                      as Foldable
 import qualified Data.Text                                          as Text
 import           Data.Time.Clock                                    (UTCTime, getCurrentTime)
 import           Data.Time.Format                                   (defaultTimeLocale, formatTime)
@@ -47,7 +48,7 @@ import           Distribution.Server.Framework
 import qualified Distribution.Server.Framework.BlobStorage          as BlobStorage
 import qualified Distribution.Server.Framework.ResponseContentTypes as Resource
 import           Distribution.Server.Packages.Index                 (TarIndexEntry (..))
-import qualified Distribution.Server.Packages.Index                 as Packages.Index
+import qualified Distribution.Server.Packages.IndexTarballs         as IndexTarballs
 import           Distribution.Server.Packages.PackageIndex          (PackageIndex)
 import qualified Distribution.Server.Packages.PackageIndex          as PackageIndex
 import           Distribution.Server.Packages.Types
@@ -72,8 +73,6 @@ data CoreFeature = CoreFeature {
     coreResource :: CoreResource,
 
     -- Queries
-    -- | Retrieves the entire main package index.
-    queryGetPackageIndex :: forall m. MonadIO m => m (PackageIndex PkgInfo),
 
     -- | Retrieves all versions of a package.
     queryLookupPackageName :: forall m. MonadIO m => PackageName -> m [PkgInfo],
@@ -85,12 +84,18 @@ data CoreFeature = CoreFeature {
     -- do not exist.
     queryLookupPackageNames :: forall m. MonadIO m => [PackageName] -> m (Map PackageName [PkgInfo]),
 
+    -- | Retrieves every version of every package whose name equals the
+    -- given one ignoring case, for checking uploads against case clashes.
+    queryLookupPackageNameModuloCase :: forall m. MonadIO m => PackageName -> m [PkgInfo],
+
     -- | Retrieves the latest version of every package.
     queryLatestPackages :: forall m. MonadIO m => m [PkgInfo],
 
     -- | Retrieves the name of every package, in ascending order.
     queryAllPackageNames :: forall m. MonadIO m => m [PackageName],
 
+    -- | Retrieves every package version, ordered by name and then by
+    -- version.
     queryAllPackageIds :: forall m. MonadIO m => m [PackageId],
 
     -- | Counts the packages, i.e. the number of distinct package names.
@@ -100,9 +105,17 @@ data CoreFeature = CoreFeature {
     -- happened after the first time and no later than the second.
     queryLatestUploadsBetween :: forall m. MonadIO m => UTCTime -> UTCTime -> m [PkgInfo],
 
-    -- | Retrieves every package version ordered by original upload time, and
-    -- the versions with more than one revision ordered by latest revision
-    -- time, both newest first.
+    -- | Retrieves the latest revision of every package version, without its
+    -- cabal file, ordered by name and then by version.
+    queryLatestRevisions :: forall m. MonadIO m => m [Store.VersionUpload],
+
+    -- | Runs an action for the latest revision of every package version,
+    -- ordered by name and then by version, without having all of them in
+    -- memory at once.
+    queryForLatestRevisions :: forall m. MonadIO m => (PackageId -> MetadataRevision -> IO ()) -> m (),
+
+    -- | Retrieves the original upload of every package version and the latest
+    -- revision of those with more than one, both newest first.
     queryRecentPackageVersions :: forall m. MonadIO m => m Store.RecentPackageVersions,
 
     -- | Retrieve the raw tarball info
@@ -114,11 +127,17 @@ data CoreFeature = CoreFeature {
     -- reference to a tarball blob, and does not do any consistency checking
     -- of these.
     --
+    -- The last argument is the ids of the package versions whose name equals
+    -- this one modulo case, as the caller saw them when checking the upload.
+    -- The package is only added if those are still the current ones, so
+    -- checks made against them still hold.
+    --
     -- If a package was able to be newly added, runs a `PackageChangeAdd` hook
-    -- when done and returns True.
+    -- when done and returns `Store.PackageAdded`.
     updateAddPackage         :: forall m. MonadIO m => PackageId ->
                                 CabalFileText -> UploadInfo ->
-                                Maybe PkgTarball -> m Bool,
+                                Maybe PkgTarball -> [PackageId] ->
+                                m Store.AddPackageResult,
     -- | Deletes a version of an existing package, deleting the package if it
     -- was the last version.
     --
@@ -319,6 +338,10 @@ initCoreFeature env@ServerEnv{serverStateDir, serverCacheDelay,
     preIndexUpdateHook  <- newHook
     packageDownloadHook <- newHook
 
+    -- Making the index tarballs takes long, so start with those that were made
+    -- last, if any, and make new ones in the background.
+    existingIndexTar <- IndexTarballs.readIndexTarballs (indexTarballDir env)
+
     return $ \users -> do
 
       Store.backendMigrate packagesBackend (queryGetUserDb users)
@@ -332,13 +355,16 @@ initCoreFeature env@ServerEnv{serverStateDir, serverCacheDelay,
 
           -- Caches
           -- The index.tar.gz file
-          indexTar <- newAsyncCacheNF getIndexTarball
+          indexTar <- newAsyncCacheNFFrom (maybe getIndexTarball return existingIndexTar) getIndexTarball
                         defaultAsyncCachePolicy {
                           asyncCacheName = "index tarball",
                           asyncCacheUpdateDelay  = serverCacheDelay,
                           asyncCacheSyncInit     = False,
                           asyncCacheLogVerbosity = verbosity
                         }
+
+      -- The tarballs may lack the last changes from before the server stopped
+      when (isJust existingIndexTar) $ prodAsyncCache indexTar "restart"
 
       registerHookJust packageChangeHook isPackageIndexChange $ \packageChange -> do
         -- NOTE: Adding a package adds the additional entries _atomically_ with a package
@@ -355,6 +381,10 @@ initCoreFeature env@ServerEnv{serverStateDir, serverCacheDelay,
 
       return feature
 
+-- | Where the index tarballs are kept.
+indexTarballDir :: ServerEnv -> FilePath
+indexTarballDir ServerEnv{serverStateDir} = serverStateDir </> "index"
+
 coreFeature :: ServerEnv
             -> UserFeature
             -> Store.Backend
@@ -365,7 +395,7 @@ coreFeature :: ServerEnv
             -> ( CoreFeature
                , IO IndexTarballInfo )
 
-coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
+coreFeature env@ServerEnv{serverBlobStore = store} UserFeature{..}
             Store.Backend{backendStore = packagesStore, backendState} cacheIndexTarball
             packageChangeHook
             preIndexUpdateHook
@@ -485,9 +515,6 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
 
     -- Queries
     --
-    queryGetPackageIndex :: MonadIO m => m (PackageIndex PkgInfo)
-    queryGetPackageIndex = Acid.packageIndex <$> Store.getPackagesState packagesStore
-
     queryLookupPackageName :: MonadIO m => PackageName -> m [PkgInfo]
     queryLookupPackageName = Store.lookupPackageName packagesStore
 
@@ -496,6 +523,9 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
 
     queryLookupPackageNames :: MonadIO m => [PackageName] -> m (Map PackageName [PkgInfo])
     queryLookupPackageNames = Store.lookupPackageNames packagesStore
+
+    queryLookupPackageNameModuloCase :: MonadIO m => PackageName -> m [PkgInfo]
+    queryLookupPackageNameModuloCase = Store.lookupPackageNameModuloCase packagesStore
 
     queryLatestPackages :: MonadIO m => m [PkgInfo]
     queryLatestPackages = Store.latestPackages packagesStore
@@ -512,6 +542,12 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
     queryLatestUploadsBetween :: MonadIO m => UTCTime -> UTCTime -> m [PkgInfo]
     queryLatestUploadsBetween = Store.latestUploadsBetween packagesStore
 
+    queryLatestRevisions :: MonadIO m => m [Store.VersionUpload]
+    queryLatestRevisions = Store.latestRevisions packagesStore
+
+    queryForLatestRevisions :: MonadIO m => (PackageId -> MetadataRevision -> IO ()) -> m ()
+    queryForLatestRevisions = Store.forLatestRevisions packagesStore
+
     queryRecentPackageVersions :: MonadIO m => m Store.RecentPackageVersions
     queryRecentPackageVersions = Store.recentPackageVersions packagesStore
 
@@ -526,25 +562,26 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
     --
     updateAddPackage :: MonadIO m => PackageId
                      -> CabalFileText -> UploadInfo
-                     -> Maybe PkgTarball -> m Bool
-    updateAddPackage pkgid cabalFile uploadinfo@(UploadInfo _ uid) mtarball = logTiming maxBound ("updateAddPackage " ++ display pkgid) $ do
+                     -> Maybe PkgTarball -> [PackageId]
+                     -> m Store.AddPackageResult
+    updateAddPackage pkgid cabalFile uploadinfo@(UploadInfo _ uid) mtarball expected = logTiming maxBound ("updateAddPackage " ++ display pkgid) $ do
       muserInfo <- queryLookupUserId uid
       let Just userInfo = muserInfo
 
       let pkginfo = Acid.mkPackageInfo pkgid cabalFile uploadinfo mtarball
       additionalEntries <- concat `liftM` runHook preIndexUpdateHook  (PackageChangeAdd pkginfo)
 
-      successFlag <- Store.addPackage packagesStore
-                       pkginfo
-                       uploadinfo
-                       (userName userInfo)
-                       additionalEntries
+      addResult <- Store.addPackage packagesStore
+                    pkginfo
+                    uploadinfo
+                    (userName userInfo)
+                    additionalEntries
+                    expected
 
-      loginfo maxBound ("updateState(AddPackage3," ++ display pkgid ++ ") -> " ++ show successFlag)
-      if successFlag
-        then runHook_ packageChangeHook (PackageChangeAdd pkginfo)
-        else return ()
-      return successFlag
+      loginfo maxBound ("updateState(AddPackage4," ++ display pkgid ++ ") -> " ++ show addResult)
+      when (addResult == Store.PackageAdded) $
+        runHook_ packageChangeHook (PackageChangeAdd pkginfo)
+      return addResult
 
     updateDeletePackage :: MonadIO m => PackageId -> m Bool
     updateDeletePackage pkgid = logTiming maxBound ("updateDeletePackage " ++ display pkgid) $ do
@@ -622,37 +659,15 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
     --
     getIndexTarball :: IO IndexTarballInfo
     getIndexTarball = do
-      time  <- getCurrentTime
-      Acid.PackagesState index (Right updateSeq) <- Store.getPackagesState packagesStore
+      time <- getCurrentTime
       -- note, changes to users here don't automatically propagate
-      userIdToName <- queryUserNamesFor (nubOrd (map pkgLatestUploadUser (PackageIndex.allPackages index)))
-      let updateLog     = Foldable.toList updateSeq
-          legacyTarball = Packages.Index.writeLegacy
-                            userIdToName
-                            (Packages.Index.legacyExtras updateLog)
-                            index
-          incremTarball = Packages.Index.writeIncremental
-                            index
-                            updateLog
-          -- We use the standard compression for the legacy tarball so that the
-          -- legacy tarball is identical to what we served before the intro of
-          -- the incremental tarball. For the incremental tarball however we
-          -- use maximum compression; this is more important here because the
-          -- ordering of the incremental tarball is less compression friendly.
-          legacyTarballGz = GZip.compress
-                              legacyTarball
-          incremTarballGz = GZip.compressWith
-                              GZip.defaultCompressParams {
-                                  GZip.compressLevel = GZip.bestCompression
-                                }
-                              incremTarball
-          -- lazy construction, since it's forced by the async cache
-          resourceInfo = IndexTarballInfo {
-              indexTarballLegacyGz = mkTarballCompressed   time legacyTarballGz
-            , indexTarballIncremUn = mkTarballUncompressed time incremTarball
-            , indexTarballIncremGz = mkTarballCompressed   time incremTarballGz
-            }
-      return resourceInfo
+      uploaders <- map (uploadInfoUser . Store.versionUploadInfo) <$> queryLatestRevisions
+      userIdToName <- queryUserNamesFor (nubOrd uploaders)
+      IndexTarballs.writeIndexTarballs (indexTarballDir env) time IndexTarballs.IndexSource {
+          IndexTarballs.sourceIndexFiles      = Store.forIndexFiles packagesStore
+        , IndexTarballs.sourceLatestRevisions = Store.forLatestRevisions packagesStore
+        , IndexTarballs.sourceUserIdToName    = userIdToName
+        }
 
     ------------------------------------------------------------------------------
     packageError :: [MessageSpan] -> ServerPartE a
@@ -777,6 +792,12 @@ coreFeature ServerEnv{serverBlobStore = store} UserFeature{..}
           rsCode = 401
         , rsHeaders   = mkHeaders [("Content-Type",  "text/html")]
       }
+
+-- | Why an add failed with `Store.PackagesChangedModuloCase`.
+packagesChangedMessage :: String
+packagesChangedMessage =
+     "A package with the same name, modulo case, changed while this upload "
+  ++ "was being checked. Please try again."
 
 packageExists, packageIdExists :: (Package pkg, Package pkg') => PackageIndex pkg -> pkg' -> Bool
 -- | Whether a package exists in the given package index.

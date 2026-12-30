@@ -26,7 +26,6 @@ import Distribution.Server.Features.Security.Orphans ()
 import Distribution.Server.Features.Security.ResponseContentTypes
 import Distribution.Server.Features.Security.Types
 import Distribution.Server.Framework.MemSize
-import Distribution.Server.Framework.ResponseContentTypes
 import qualified Distribution.Server.Features.Security.MD5 as MD5
 import qualified Distribution.Server.Features.Security.SHA256 as SHA
 
@@ -70,8 +69,9 @@ initialSecurityState =
   where
     emptyTar      = Tar.write []
     emptyTarGz    = GZip.compress emptyTar
-    tarGzFileInfo = fileInfo (mkTarballCompressed   epoch1970 emptyTarGz)
-    tarFileInfo   = fileInfo (mkTarballUncompressed epoch1970 emptyTar)
+    tarGzFileInfo = infoOf emptyTarGz
+    tarFileInfo   = infoOf emptyTar
+    infoOf bytes  = FileInfo (fromIntegral (BS.Lazy.length bytes)) (SHA.sha256 bytes) (Just (MD5.md5 bytes))
     epoch1970     = posixSecondsToUTCTime 0
 
 {-------------------------------------------------------------------------------
@@ -108,6 +108,25 @@ setRootMirrorsAndKeys root mirrors snapshotKey timestampKey now = do
           }
       }
     updateSnapshotAndTimestamp now
+
+-- | Like 'setRootMirrorsAndKeys', but does nothing if the external files are
+-- the same as the stored ones. Returns whether they changed.
+setRootMirrorsAndKeysIfChanged :: Root -> Mirrors
+                               -> Some Sec.Key -> Some Sec.Key
+                               -> UTCTime
+                               -> Update SecurityState Bool
+setRootMirrorsAndKeysIfChanged root mirrors snapshotKey timestampKey now = do
+    st <- State.get
+    let changed = case securityStateFiles st of
+          Nothing -> True
+          Just SecurityStateFiles{..} ->
+               securityRoot         /= root
+            || securityMirrors      /= mirrors
+            || securitySnapshotKey  /= snapshotKey
+            || securityTimestampKey /= timestampKey
+    when changed $
+      setRootMirrorsAndKeys root mirrors snapshotKey timestampKey now
+    return changed
 
 
 -- | This is used whenever the main index is updated
@@ -441,6 +460,7 @@ makeAcidic ''SecurityState
   , 'getSecurityFiles
   , 'updateSecurityState
   , 'setRootMirrorsAndKeys
+  , 'setRootMirrorsAndKeysIfChanged
   , 'setTarGzFileInfo
   , 'resignSnapshotAndTimestamp
   ]

@@ -10,9 +10,11 @@ module Distribution.Server.Features.ReverseDependencies.State
   , VersionIndex
   , addPackage
   , constructReverseIndex
+  , constructReverseIndexFrom
   , dependsOnPkg
   , emptyReverseIndex
   , getDepNames
+  , getRevisionDeps
   , getDependencies
   , getDependenciesFlat
   , getDependenciesFlatRaw
@@ -37,6 +39,7 @@ import           Data.Containers.ListUtils (nubOrd)
 import           Data.List (union)
 import           Data.Map (Map)
 import qualified Data.Map as Map
+import qualified Data.Map.Strict as Map.Strict
 import           Data.Maybe (mapMaybe, maybeToList)
 import qualified Data.Set as Set
 import           Data.Set (Set, fromList, toList, delete)
@@ -53,6 +56,7 @@ import           Distribution.Server.Packages.PackageIndex (PackageIndex)
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
 import           Distribution.Version
 
+import           Control.DeepSeq (force)
 import           Data.Binary (encode)
 import qualified Data.ByteString.Lazy as BS
 
@@ -65,7 +69,7 @@ type RevDeps = Graph
 data ReverseIndex = ReverseIndex
   { reverseDependencies :: !RevDeps
   , packageNodeIdMap    :: !(Bimap PackageName NodeId)
-  , deps :: Map PackageIdentifier [Dependency]
+  , deps :: !(Map PackageIdentifier [Dependency])
   } deriving (Eq, Show)
 
 instance MemSize Dependency where
@@ -75,11 +79,17 @@ instance MemSize ReverseIndex where
     memSize (ReverseIndex a b c) = memSize3 a b c
 
 constructReverseIndex :: PackageIndex PkgInfo -> ReverseIndex
-constructReverseIndex index =
-    let nodePkgMap = foldr (uncurry Bimap.insert) Bimap.empty $ zip (PackageIndex.allPackageNames index) [0..]
-        (revs, dependencies) = constructRevDeps index nodePkgMap
+constructReverseIndex index = constructReverseIndexFrom $
+    Map.fromList $ map (packageId &&& getDeps) $ PackageIndex.allPackages index
+
+-- | Construct the index from the dependencies of the latest revision of every
+-- package version.
+constructReverseIndexFrom :: Map PackageIdentifier [Dependency] -> ReverseIndex
+constructReverseIndexFrom dependencies =
+    let pkgnames = nubOrd (map packageName (Map.keys dependencies))
+        nodePkgMap = foldr (uncurry Bimap.insert) Bimap.empty $ zip pkgnames [0..]
     in ReverseIndex
-        { reverseDependencies = revs
+        { reverseDependencies = constructRevDeps dependencies nodePkgMap
         , packageNodeIdMap = nodePkgMap
         , deps = dependencies
         }
@@ -93,30 +103,31 @@ addPackage index pkgname dependencies (ReverseIndex revs nodemap pkgIdToDeps) =
       new = mapMaybe (\d -> (,) <$> lookup d npm <*> pn) dependencies
       rd = insEdges (Bimap.size npm) new revs
       pkginfos = PackageIndex.lookupPackageName index pkgname
-      newPackageDepMap = Map.fromList $ map (packageId &&& getDeps) pkginfos
+      -- Forced, so that they do not keep the cabal files in memory
+      newPackageDepMap = Map.Strict.fromList [ (packageId pkg, force (getDeps pkg)) | pkg <- pkginfos ]
   in ReverseIndex
       { reverseDependencies = rd
       , packageNodeIdMap = npm
       , deps = Map.union newPackageDepMap pkgIdToDeps
       }
 
-constructRevDeps :: PackageIndex PkgInfo -> Bimap PackageName NodeId -> (RevDeps, Map PackageIdentifier [Dependency])
-constructRevDeps index nodemap =
-    let allPackages :: [PkgInfo]
-        allPackages = concat $ PackageIndex.allPackagesByName index
-        nodeIdsOfDependencies :: PkgInfo -> [(NodeId, NodeId)]
-        nodeIdsOfDependencies pkg = mapMaybe (\dep -> (,) <$> lookup dep nodemap <*> lookup (packageName pkg) nodemap) (getDepNames pkg)
+constructRevDeps :: Map PackageIdentifier [Dependency] -> Bimap PackageName NodeId -> RevDeps
+constructRevDeps dependencies nodemap =
+    let nodeIdsOfDependencies :: (PackageIdentifier, [Dependency]) -> [(NodeId, NodeId)]
+        nodeIdsOfDependencies (pkgid, pkgDeps) =
+          [ (dep, node)
+          | Just node <- [lookup (packageName pkgid) nodemap]
+          , Just dep <- map ((`lookup` nodemap) . depPkgName) pkgDeps ]
         -- This will mix dependencies of different versions of the same package, but that is intended.
-        edges = map nodeIdsOfDependencies allPackages
-        dependencies = Map.fromList $ map (packageId &&& getDeps) allPackages
-
-    in (Gr.buildG (0, Bimap.size nodemap) (nubOrd $ concat edges)
-         , dependencies
-         )
+        edges = concatMap nodeIdsOfDependencies (Map.toList dependencies)
+    in Gr.buildG (0, Bimap.size nodemap) (nubOrd edges)
 
 getDeps :: PkgInfo -> [Dependency]
-getDeps pkg =
-    concatMap harvestDependencies (maybeToList $ condLibrary $ pkgDesc $ pkgLatestRevision pkg)
+getDeps = getRevisionDeps . pkgLatestRevision
+
+getRevisionDeps :: MetadataRevision -> [Dependency]
+getRevisionDeps revision =
+    concatMap harvestDependencies (maybeToList $ condLibrary $ pkgDesc revision)
 
 getDepNames :: PkgInfo -> [PackageName]
 getDepNames pkg =

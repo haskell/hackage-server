@@ -253,6 +253,7 @@ library
     Distribution.Server.Framework.HappstackUtils
 
     Distribution.Server.Packages.Index
+    Distribution.Server.Packages.IndexTarballs
     Distribution.Server.Packages.ModuleForest
     Distribution.Server.Packages.PackageIndex
     Distribution.Server.Packages.Types
@@ -312,6 +313,7 @@ library
     Distribution.Server.Features.Core.Acid
     Distribution.Server.Features.Core.State
     Distribution.Server.Features.Core.Store
+    Distribution.Server.Features.Core.Types
       Distribution.Server.Features.Core.Backup
       Distribution.Server.Features.Security
       Distribution.Server.Features.Security.Acid
@@ -717,6 +719,19 @@ benchmark DownloadCountBench
     , acid-state
     , stm
   ghc-options: -with-rtsopts=-T
+
+test-suite IndexTarballsTest
+  import: test-defaults
+  type: exitcode-stdio-1.0
+  main-is: IndexTarballsTest.hs
+  build-depends:
+    -- version constraints inherited from hackage-server
+    , tar
+    , zlib
+      -- component-specific dependencies
+    , tasty        ^>= 1.5
+    , tasty-hunit  ^>= 0.10
+    , temporary    ^>= 1.3
 
 test-suite PaginationTest
   import: test-defaults

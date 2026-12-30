@@ -1,6 +1,7 @@
 module Distribution.Server.Framework.Cache (
     AsyncCache,
     newAsyncCacheNF,
+    newAsyncCacheNFFrom,
     newAsyncCacheWHNF,
     AsyncCachePolicy(..),
     defaultAsyncCachePolicy,
@@ -21,6 +22,7 @@ import Control.Monad.Trans (MonadIO(liftIO))
 import Control.DeepSeq (NFData, rnf)
 import Control.Exception (SomeException)
 import qualified Control.Exception as E
+import System.IO.Unsafe (unsafeInterleaveIO)
 
 import Distribution.Server.Framework.Logging
 import Distribution.Server.Framework.Hook
@@ -35,9 +37,9 @@ import qualified Distribution.Verbosity as Verbosity
 -- The cache is made with the action that calculates the new value.
 -- So cache updates just prod the cache to recalculate.
 --
--- * Note: this action is executed synchronously, it is the evaluation of
---   the result of this action that is performed asynchronously. The cache
---   is only actually updated when the evaluation of this result is complete.
+-- * Note: this action is run by a background thread, along with the evaluation
+--   of its result. The cache is only updated when that is complete. If the
+--   action fails then the cache keeps its value.
 --
 data AsyncCache a = AsyncCache !(AsyncVar a) (IO a)
 
@@ -61,15 +63,18 @@ defaultAsyncCachePolicy :: AsyncCachePolicy
 defaultAsyncCachePolicy = AsyncCachePolicy 0 True Verbosity.normal "(unnamed)"
 
 newAsyncCacheWHNF :: IO a -> AsyncCachePolicy -> IO (AsyncCache a)
-newAsyncCacheWHNF = newAsyncCache (\x -> seq x ())
+newAsyncCacheWHNF update = newAsyncCache (\x -> seq x ()) update update
 
 newAsyncCacheNF :: NFData a => IO a -> AsyncCachePolicy -> IO (AsyncCache a)
-newAsyncCacheNF = newAsyncCache rnf
+newAsyncCacheNF update = newAsyncCacheNFFrom update update
 
-newAsyncCache :: (a -> ()) -> IO a -> AsyncCachePolicy -> IO (AsyncCache a)
-newAsyncCache eval update (AsyncCachePolicy delay syncForce verbosity logname) = do
-  x <- update
-  avar <- newAsyncVar delay syncForce verbosity logname eval x
+-- | Like 'newAsyncCacheNF', but with another action to get the initial value.
+newAsyncCacheNFFrom :: NFData a => IO a -> IO a -> AsyncCachePolicy -> IO (AsyncCache a)
+newAsyncCacheNFFrom = newAsyncCache rnf
+
+newAsyncCache :: (a -> ()) -> IO a -> IO a -> AsyncCachePolicy -> IO (AsyncCache a)
+newAsyncCache eval getInitial update (AsyncCachePolicy delay syncForce verbosity logname) = do
+  avar <- newAsyncVar delay syncForce verbosity logname eval getInitial
   return (AsyncCache avar update)
 
 readAsyncCache :: MonadIO m => AsyncCache a -> m a
@@ -77,7 +82,7 @@ readAsyncCache (AsyncCache avar _) = liftIO $ readAsyncVar avar
 
 prodAsyncCache :: MonadIO m => AsyncCache a -> ProdReason -> m ()
 prodAsyncCache (AsyncCache avar update) reason =
-    liftIO $ update >>= writeAsyncVar avar reason
+    liftIO $ writeAsyncVar avar reason update
 
 -- | Only needed if you use asynchronous initialisation
 -- (i.e. ''asyncCacheSyncInit' = False@). Waits until the value in the cache
@@ -99,22 +104,25 @@ asyncCacheUpdatedHook (AsyncCache var _) = asyncVarUpdatedHook var
 
 type ProdReason = String
 
-data AsyncVar state = AsyncVar !(TChan (ProdReason, state))
-                               !(TVar (Either SomeException state))
+data AsyncVar state = AsyncVar !(TChan (ProdReason, IO state))
+                               !(TVar state)
                                !(Hook state ())
 
 newAsyncVar :: Int -> Bool -> Verbosity -> String
-            -> (state -> ()) -> state -> IO (AsyncVar state)
-newAsyncVar delay syncForce verbosity logname force initial = do
+            -> (state -> ()) -> IO state -> IO (AsyncVar state)
+newAsyncVar delay syncForce verbosity logname force getInitial = do
+
+    -- Without syncForce, whoever needs the initial value first computes it
+    initial <- if syncForce then getInitial else unsafeInterleaveIO getInitial
 
     inChan <- atomically newTChan
-    outVar <- newTVarIO (Right initial)
+    outVar <- newTVarIO initial
     hook   <- newHook
 
     if syncForce
       then logTiming verbosity ("Cache '" ++ logname ++ "' initialised") $
              E.evaluate (force initial)
-      else atomically (writeTChan inChan ("initial", initial))
+      else atomically (writeTChan inChan ("initial", return initial))
 
     let loop = do
 
@@ -123,14 +131,18 @@ newAsyncVar delay syncForce verbosity logname force initial = do
           avail   <- readAllAvailable inChan
           -- We have a series of new values.
           -- We want the last one, skipping all intermediate updates.
-          let (reason, value) = last avail
+          let (reason, getValue) = last avail
 
           logTiming verbosity ("Cache '" ++ logname ++ "' updated (" ++ reason ++ ")") $ do
-            res <- E.try $ E.evaluate (force value `seq` value)
-            atomically (writeTVar outVar res)
+            res <- E.try $ do
+              value <- getValue
+              E.evaluate (force value `seq` value)
             case res of
-              Left _err -> return () -- Don't run hook on error values
-              Right val -> runHook_ hook val
+              Left err -> lognotice verbosity $
+                "Cache '" ++ logname ++ "' not updated: " ++ show (err :: SomeException)
+              Right val -> do
+                atomically (writeTVar outVar val)
+                runHook_ hook val
 
           loop
 
@@ -152,11 +164,11 @@ newAsyncVar delay syncForce verbosity logname force initial = do
 
 readAsyncVar :: AsyncVar state -> IO state
 readAsyncVar (AsyncVar _ outVar _) =
-    readTVarIO outVar >>= either E.throwIO return
+    readTVarIO outVar
 
-writeAsyncVar :: AsyncVar state -> ProdReason -> state -> IO ()
-writeAsyncVar (AsyncVar inChan _ _) reason value =
-    atomically (writeTChan inChan (reason, value))
+writeAsyncVar :: AsyncVar state -> ProdReason -> IO state -> IO ()
+writeAsyncVar (AsyncVar inChan _ _) reason getValue =
+    atomically (writeTChan inChan (reason, getValue))
 
 --
 asyncVarUpdatedHook :: AsyncVar state -> Hook state ()

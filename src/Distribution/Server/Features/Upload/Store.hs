@@ -12,6 +12,7 @@ import Distribution.Package (PackageName)
 import Distribution.Server.Users.Types (UserId)
 
 import Control.Monad.Trans (MonadIO)
+import Data.Map (Map)
 
 data Backend = Backend {
     backendStore :: Store
@@ -28,4 +29,9 @@ data Store = Store {
   , getPackageMaintainers :: forall m. MonadIO m => PackageName -> m UserIdSet
   , addPackageMaintainer :: forall m. MonadIO m => PackageName -> UserId -> m ()
   , removePackageMaintainer :: forall m. MonadIO m => PackageName -> UserId -> m ()
+    -- | The maintainers of every package that has any.
+  , getAllPackageMaintainers :: forall m. MonadIO m => m (Map PackageName UserIdSet)
+    -- | Add a maintainer to a package that has none yet. Returns whether the
+    -- user is now a maintainer, which they also are if they already were.
+  , claimPackageMaintainers :: forall m. MonadIO m => PackageName -> UserId -> m Bool
   }

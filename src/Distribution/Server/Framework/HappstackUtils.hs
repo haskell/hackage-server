@@ -217,16 +217,23 @@ enableRange = do
     -- awkward; we'd have to parse the original Content-Length header to find
     -- out the original length.
     rangeFilter :: (Int64, Int64) -> Response -> Response
-    rangeFilter _ r@SendFile{} = r
-    rangeFilter (fr, to) r@Response{} =
+    rangeFilter (fr, to) r =
         setHeader "Content-Length" (show rangeLen)
-      . setHeaderBS (BS.C8.pack "Content-Range") (contentRange fr to fullLen)
+      . setHeaderBS (BS.C8.pack "Content-Range") (contentRange fr lastByte fullLen)
       . removeResponseHeader "Content-MD5"
-      $ r { rsBody = BS.Lazy.take rangeLen $ BS.Lazy.drop fr $ rsBody r
-          , rsCode = 206
-          }
+      $ case r of
+          Response{} -> r { rsBody = BS.Lazy.take rangeLen $ BS.Lazy.drop fr $ rsBody r
+                          , rsCode = 206
+                          }
+          SendFile{} -> r { sfOffset = sfOffset r + fromIntegral fr
+                          , sfCount  = fromIntegral rangeLen
+                          , rsCode   = 206
+                          }
       where
-        rangeLen = to - fr + 1
+        rangeLen = max 0 (lastByte - fr + 1)
+        lastByte = case r of
+          Response{} -> to
+          SendFile{} -> min to (fromIntegral (sfCount r) - 1)
         fullLen  = getHeader "Content-Length" r
 
     contentRange :: Int64 -> Int64 -> Maybe BS.ByteString -> BS.ByteString

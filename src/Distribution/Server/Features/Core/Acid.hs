@@ -8,13 +8,13 @@ import Distribution.Server.Features.Core.Store
 import qualified Distribution.Server.Features.Core.State as Acid
 import Distribution.Server.Features.Security.Migration
 import Distribution.Server.Framework
+import Distribution.Server.Packages.Index (TarIndexEntry(..))
 import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
-import Distribution.Server.Packages.Types (PkgInfo, pkgLatestUploadTime, pkgNumRevisions, pkgOriginalUploadTime)
+import Distribution.Server.Packages.Types
 import Distribution.Server.Users.Users (Users)
 
 import Distribution.Package (packageId)
 
-import Control.Monad (when)
 import Data.Either (isLeft)
 import Data.List (sortOn)
 import qualified Data.List.NonEmpty as NE
@@ -28,7 +28,15 @@ acidStore env verbosity freshDB stateDir = do
       withIndex f = f . Acid.packageIndex <$> queryState packagesState Acid.GetPackagesState
   pure Backend {
       backendStore = Store {
-          getPackagesState       = queryState packagesState Acid.GetPackagesState
+          forIndexFiles          = \action -> do
+                                     Acid.PackagesState index ulog <- queryState packagesState Acid.GetPackagesState
+                                     liftIO $ case ulog of
+                                       Right updateSeq -> forM_ updateSeq $ mapM_ action . indexFile index
+                                       -- backendMigrate creates the update log at startup
+                                       Left _ -> ioError (userError "package update log not migrated")
+        , forLatestRevisions     = \action -> do
+                                     versions <- withIndex PackageIndex.allPackages
+                                     liftIO $ forM_ versions $ \pkg -> action (packageId pkg) (pkgLatestRevision pkg)
         , lookupPackageName      = \pkgname -> withIndex (`PackageIndex.lookupPackageName` pkgname)
         , lookupPackageId        = \pkgid -> withIndex (`PackageIndex.lookupPackageId` pkgid)
         , lookupPackageNames     = \pkgnames -> withIndex $ \index ->
@@ -36,6 +44,7 @@ acidStore env verbosity freshDB stateDir = do
                                                   | pkgname <- pkgnames
                                                   , let pkgs = PackageIndex.lookupPackageName index pkgname
                                                   , not (null pkgs) ]
+        , lookupPackageNameModuloCase = \pkgname -> withIndex (`PackageIndex.lookupPackageNameModuloCase` pkgname)
         , latestPackages         = withIndex (map NE.last . PackageIndex.allPackagesByNameNE)
         , allPackageNames        = withIndex PackageIndex.allPackageNames
         , allPackageIds          = withIndex (map packageId . PackageIndex.allPackages)
@@ -45,18 +54,19 @@ acidStore env verbosity freshDB stateDir = do
                                            let t = pkgLatestUploadTime pkginfo
                                            in t > earlier && t <= later
                                      in withIndex (filter isBetween . PackageIndex.allPackages)
+        , latestRevisions        = withIndex (map latestRevision . PackageIndex.allPackages)
         , recentPackageVersions  = withIndex $ \index ->
                                      let versions = PackageIndex.allPackages index
                                      in RecentPackageVersions {
                                           recentPackageVersionsUploads =
-                                            sortOn (Down . pkgOriginalUploadTime) versions
+                                            newestFirst (map originalUpload versions)
                                         , recentPackageVersionsRevisions =
-                                            sortOn (Down . pkgLatestUploadTime)
+                                            newestFirst . map latestRevision
                                               . filter ((> 1) . pkgNumRevisions)
                                               $ versions
                                         }
-        , addPackage             = \pkginfo uploadinfo username entries ->
-                                     updateState packagesState (Acid.AddPackage3 pkginfo uploadinfo username entries)
+        , addPackage             = \pkginfo uploadinfo username entries expected ->
+                                     updateState packagesState (Acid.AddPackage4 pkginfo uploadinfo username entries expected)
         , deletePackage          = \pkgid ->
                                      updateState packagesState (Acid.DeletePackage pkgid)
         , addMirroredRevision    = \pkgid cabalfile uploadinfo username ->
@@ -75,6 +85,21 @@ acidStore env verbosity freshDB stateDir = do
     , backendState   = [abstractAcidStateComponent packagesState]
     , backendMigrate = migrate env verbosity packagesState
     }
+  where
+    newestFirst = sortOn (Down . uploadInfoTime . versionUploadInfo)
+    originalUpload pkg = VersionUpload (packageId pkg) (MetadataRevIx 0) (pkgOriginalUploadInfo pkg)
+    latestRevision pkg = VersionUpload (packageId pkg) (pkgMaxRevision pkg) (pkgLatestUploadInfo pkg)
+
+    -- Entries of deleted packages have no file any more
+    indexFile :: PackageIndex.PackageIndex PkgInfo -> TarIndexEntry -> Maybe IndexFile
+    indexFile index entry = case entry of
+      CabalFileEntry pkgid revision time userid username -> do
+        pkg <- PackageIndex.lookupPackageId index pkgid
+        IndexCabalFile pkgid time userid username . metaRevCabalFile <$> pkgSpecificRevision pkg revision
+      MetadataEntry pkgid revision time -> do
+        pkg <- PackageIndex.lookupPackageId index pkgid
+        IndexPackageMetadata pkgid revision time . fst <$> pkgSpecificTarball pkg revision
+      ExtraEntry path content time -> Just (IndexExtraFile path time content)
 
 packagesStateComponent :: Verbosity -> Bool -> FilePath -> IO (StateComponent AcidState Acid.PackagesState)
 packagesStateComponent verbosity freshDB stateDir = do

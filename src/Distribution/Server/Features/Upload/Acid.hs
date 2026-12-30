@@ -26,8 +26,10 @@ acidStore stateDir = do
         , Store.addUploader = updateState uploadersState . Acid.AddHackageUploader
         , Store.removeUploader = updateState uploadersState . Acid.RemoveHackageUploader
         , Store.getPackageMaintainers = \name -> queryState maintainersState (Acid.GetPackageMaintainers name)
+        , Store.getAllPackageMaintainers = Acid.maintainers <$> queryState maintainersState Acid.AllPackageMaintainers
         , Store.addPackageMaintainer = \name -> updateState maintainersState . Acid.AddPackageMaintainer name
         , Store.removePackageMaintainer = \name -> updateState maintainersState . Acid.RemovePackageMaintainer name
+        , Store.claimPackageMaintainers = \name -> updateState maintainersState . Acid.ClaimPackageMaintainers name
         }
     , Store.backendState = [ abstractAcidStateComponent trusteesState
                            , abstractAcidStateComponent uploadersState

@@ -18,7 +18,6 @@ import Distribution.Package
 import Distribution.Text (display)
 import Distribution.Server.Packages.Types
 
-import qualified Distribution.Server.Packages.PackageIndex as PackageIndex
 import qualified Data.Map  as Map
 import qualified Data.Text as T
 import Data.ByteString.Lazy (ByteString)
@@ -27,6 +26,8 @@ import Data.Time.Calendar (showGregorian)
 import Network.URI
 import Control.DeepSeq
 import Text.Read
+import Data.Function (on)
+import Data.List (groupBy)
 import Data.List.Split
 import Distribution.Server.Framework.BlobStorage
 import Distribution.Server.Features.TarIndexCache
@@ -156,12 +157,12 @@ sitemapFeature  ServerEnv{..}
     updateSitemapCache = do
 
       alltags  <- queryTagCounts
-      pkgIndex <- queryGetPackageIndex
+      versions <- queryLatestRevisions
       docIndex <- queryDocumentationIndex
 
       sitemaps <- generateSitemap serverBaseURI pageBuildDate
                                     (map fst alltags)
-                                    pkgIndex docIndex cachedTarIndex
+                                    versions docIndex cachedTarIndex
       let uriScheme i = "/sitemap/" <> show i <> ".xml"
           sitemapIndex = renderSitemapIndex serverBaseURI (map uriScheme [0..(length sitemaps - 1)])
       return $ Sitemap (XMLResponse sitemapIndex) (map XMLResponse sitemaps)
@@ -172,11 +173,11 @@ sitemapFeature  ServerEnv{..}
 generateSitemap :: URI
                 -> T.Text
                 -> [Tag]
-                -> PackageIndex.PackageIndex PkgInfo
+                -> [VersionUpload] -- ^ the latest revision of every version, ordered by name and then version
                 -> Map.Map PackageId BlobId
                 -> (BlobId -> IO Tar.TarIndex)
                 -> IO [ByteString]
-generateSitemap serverBaseURI pageBuildDate alltags pkgIndex docIndex cachedTarIndex = do
+generateSitemap serverBaseURI pageBuildDate alltags versions docIndex cachedTarIndex = do
   -- versionedDocSubEntries <- versionedDocSubEntriesIO
   let -- Combine and build sitemap
       allEntries = miscEntries
@@ -221,7 +222,7 @@ generateSitemap serverBaseURI pageBuildDate alltags pkgIndex docIndex cachedTarI
         | tag <- alltags ]
         pageBuildDate Daily 0.5
 
-    pkgss = PackageIndex.allPackagesByName pkgIndex
+    pkgss = groupBy ((==) `on` packageName . versionUploadId) versions
     prefixPkgURI = "/package/"
 
     --  Unversioned package pages - always redirect to latest version.
@@ -229,10 +230,10 @@ generateSitemap serverBaseURI pageBuildDate alltags pkgIndex docIndex cachedTarI
     --  e.g. [("http://myhackage.com/packages/mypackage", "2012-04-30..."), ...]
     nameEntries =
       pathsAndDatesToSitemapEntries
-        [ ( prefixPkgURI ++ display (packageName pkg)
+        [ ( prefixPkgURI ++ display (packageName (versionUploadId pkg))
           , uploadtime)
         | pkg <- map head pkgss
-        , let uploadtime = pkgLatestUploadTime pkg
+        , let uploadtime = uploadInfoTime (versionUploadInfo pkg)
         ]
         Daily 1.0
 
@@ -241,7 +242,7 @@ generateSitemap serverBaseURI pageBuildDate alltags pkgIndex docIndex cachedTarI
     --  e.g. ["http://myhackage.com/packages/mypackage-1.0.2", ...]
     nameVersEntries =
       urlsToSitemapEntries
-        [ prefixPkgURI ++ display (packageId pkg)
+        [ prefixPkgURI ++ display (versionUploadId pkg)
         | pkg <- concat pkgss
         ]
         pageBuildDate Monthly 0.25
@@ -252,9 +253,9 @@ generateSitemap serverBaseURI pageBuildDate alltags pkgIndex docIndex cachedTarI
     --  e.g. ["http://myhackage.com/packages/mypackage/docs". ...]
     baseDocEntries =
       urlsToSitemapEntries
-        [ prefixPkgURI ++ display (packageName pkg) ++ "/docs"
+        [ prefixPkgURI ++ display (packageName (versionUploadId pkg)) ++ "/docs"
         | pkg <- map head pkgss
-        , Map.member (packageId pkg) docIndex
+        , Map.member (versionUploadId pkg) docIndex
         ]
         pageBuildDate Daily 1.0
 
@@ -263,9 +264,9 @@ generateSitemap serverBaseURI pageBuildDate alltags pkgIndex docIndex cachedTarI
     --  e.g. ["http://myhackage.com/packages/mypackage-1.0.2/docs", ...]
     versionedDocEntries =
       urlsToSitemapEntries
-        [ prefixPkgURI ++ display (packageId pkg) ++ "/docs"
+        [ prefixPkgURI ++ display (versionUploadId pkg) ++ "/docs"
         |  pkg <- concat pkgss
-        , Map.member (packageId pkg) docIndex
+        , Map.member (versionUploadId pkg) docIndex
         ]
         pageBuildDate Monthly 0.25
 
@@ -280,7 +281,7 @@ generateSitemap serverBaseURI pageBuildDate alltags pkgIndex docIndex cachedTarI
                  ]
       pkgIndices <- traverse (\(pkg, blob) -> (pkg,) <$> cachedTarIndex blob) pkgs
       pure $ urlsToSitemapEntries
-        [ prefixPkgURI ++ display (packageId pkg) ++ "/docs" ++ fp
+        [ prefixPkgURI ++ display (versionUploadId pkg) ++ "/docs" ++ fp
         | (pkg, tarIndex) <- pkgIndices
         , Just tar <- [Tar.lookup tarIndex ""]
         , fp <- entryToPaths "/" tar

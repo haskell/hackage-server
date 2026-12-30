@@ -18,6 +18,7 @@ import Distribution.Server.Features.Upload(UploadFeature(..))
 import qualified Distribution.Server.Users.UserIdSet as UserIdSet
 import Distribution.Server.Users.Group(UserGroup(..), GroupDescription(..))
 import Distribution.Server.Features.PreferredVersions
+import Distribution.Server.Features.PreferredVersions.Types (PreferredInfo, emptyPreferredInfo)
 import Distribution.Server.Util.CountingMap (cmFind)
 
 import Distribution.Server.Packages.Types
@@ -31,6 +32,7 @@ import Distribution.Types.Version (Version)
 import Distribution.Utils.ShortText (fromShortText)
 
 import Control.Concurrent
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import qualified Data.List.NonEmpty as NE
 import Data.Maybe (mapMaybe)
 import Data.Map (Map)
@@ -129,6 +131,7 @@ initListFeature :: ServerEnv
                     -> IO ListFeature)
 initListFeature _env = do
     itemCache  <- newMemStateWHNF Map.empty
+    itemsBuilt <- newIORef False
     itemUpdate <- newHook
 
     return $ \core@CoreFeature{..}
@@ -142,7 +145,7 @@ initListFeature _env = do
 
       let (feature, modifyItem, updateDesc) =
             listFeature core revs download votesf tagsf versions users uploads
-                        itemCache itemUpdate
+                        itemCache itemsBuilt itemUpdate
 
       registerHookJust packageChangeHook isPackageChangeAny $ \(pkgid, _) ->
         updateDesc (packageName pkgid)
@@ -184,8 +187,8 @@ initListFeature _env = do
           runHook_ itemUpdate (Set.singleton pkgname)
 
       registerHook tagsUpdated $ \(pkgs, _) -> do
-          forM_ (Set.toList pkgs) $ \pkgname -> do
-              tags <- queryTagsForPackage pkgname
+          pkgTags <- queryTagsForPackages (Set.toList pkgs)
+          forM_ (Map.toList pkgTags) $ \(pkgname, tags) ->
               modifyItem pkgname (updateTagItem tags)
           runHook_ itemUpdate pkgs
 
@@ -210,6 +213,7 @@ listFeature :: CoreFeature
             -> UserFeature
             -> UploadFeature
             -> MemState (Map PackageName PackageItem)
+            -> IORef Bool -- ^ whether that has been filled in yet
             -> Hook (Set PackageName) ()
             -> (ListFeature,
                 PackageName -> (PackageItem -> PackageItem) -> IO (),
@@ -223,7 +227,7 @@ listFeature CoreFeature{..}
             VersionsFeature{..}
             UserFeature{..}
             UploadFeature{..}
-            itemCache itemUpdate
+            itemCache itemsBuilt itemUpdate
   = (ListFeature{..}, modifyItem, updateDesc)
   where
     listFeatureInterface = (emptyHackageFeature "list") {
@@ -240,14 +244,22 @@ listFeature CoreFeature{..}
       where itemsCache = do
                 items <- constructItemIndex
                 writeMemState itemCache items
+                writeIORef itemsBuilt True
+                -- Pages made of the items may have been cached already
+                runHook_ itemUpdate (Map.keysSet items)
             periodicDownloadRefresh = forever $ do
                 --FIXME: don't do this if nothing has changed!
                 threadDelay (30 * 60 * 1000000) -- 30 minutes
                 refreshDownloads
 
+    -- While the server starts, other features compute things like tags for
+    -- all packages. There are no items to change yet then, and once there are
+    -- they take all of that into account.
     modifyItem pkgname token = do
+        built <- readIORef itemsBuilt
         hasItem <- fmap (Map.member pkgname) $ readMemState itemCache
         case hasItem of
+            _ | not built -> return ()
             True  -> modifyMemState itemCache $ Map.adjust token pkgname
             False -> do
                 pkgs <- queryLookupPackageName pkgname
@@ -273,13 +285,32 @@ listFeature CoreFeature{..}
     constructItemIndex :: IO (Map PackageName PackageItem)
     constructItemIndex = do
         latestPackages <- queryLatestPackages
-        items <- mapM constructItem latestPackages
+        let pkgnames = map packageName latestPackages
+        -- Ask for the data of all packages at once: a query for each package
+        -- and kind of data adds up.
+        tags        <- queryTagsForPackages pkgnames
+        downs       <- recentPackageDownloads
+        votes       <- allPkgScores
+        deprs       <- queryAllDeprecated
+        prefs       <- queryLookupPreferredInfos pkgnames
+        maintainers <- queryAllPackageMaintainers
+        userIdToName <- queryUserNamesFor (UserIdSet.toList (mconcat (Map.elems maintainers)))
+        items <- forM latestPackages $ \pkg -> do
+          let pkgname = packageName pkg
+          intRevDirectCount <- revDirectCount pkgname
+          return $ makeItem pkg
+            (Map.findWithDefault Set.empty pkgname tags)
+            (cmFind pkgname downs)
+            (Map.findWithDefault 0 pkgname votes)
+            (Map.lookup pkgname deprs)
+            (map userIdToName (UserIdSet.toList (Map.findWithDefault mempty pkgname maintainers)))
+            (Map.findWithDefault emptyPreferredInfo pkgname prefs)
+            intRevDirectCount
         return $ Map.fromList items
 
     constructItem :: PkgInfo -> IO (PackageName, PackageItem)
     constructItem pkg = do
         let pkgname = packageName pkg
-            desc = pkgDesc $ pkgLatestRevision pkg
         intRevDirectCount <- revDirectCount pkgname
         tags  <- queryTagsForPackage pkgname
         downs <- recentPackageDownloads
@@ -289,16 +320,25 @@ listFeature CoreFeature{..}
         userIdToName <- queryUserNamesFor (UserIdSet.toList maintainers)
         prefsinfo <- queryGetPreferredInfo pkgname
 
-        return $ (,) pkgname . updateReferenceVersion prefsinfo [pkgVersion (pkgInfoId pkg)] $ (updateDescriptionItem desc $ emptyPackageItem pkgname) {
+        return $ makeItem pkg tags (cmFind pkgname downs) votes deprs
+          (map userIdToName (UserIdSet.toList maintainers)) prefsinfo intRevDirectCount
+
+    makeItem :: PkgInfo -> Set Tag -> Int -> Float -> Maybe [PackageName] -> [UserName] -> PreferredInfo -> Int
+             -> (PackageName, PackageItem)
+    makeItem pkg tags downs votes deprs maintainers prefsinfo intRevDirectCount =
+        (,) pkgname . updateReferenceVersion prefsinfo [pkgVersion (pkgInfoId pkg)] $ (updateDescriptionItem desc $ emptyPackageItem pkgname) {
             itemTags       = tags
-          , itemMaintainer = map userIdToName (UserIdSet.toList maintainers)
+          , itemMaintainer = maintainers
           , itemDeprecated = deprs
-          , itemDownloads  = cmFind pkgname downs
+          , itemDownloads  = downs
           , itemVotes      = votes
           , itemLastUpload = pkgOriginalUploadTime pkg
           , itemRevDepsCount = intRevDirectCount
-          , itemHotness = votes + fromIntegral (cmFind pkgname downs) + fromIntegral intRevDirectCount * 2
+          , itemHotness = votes + fromIntegral downs + fromIntegral intRevDirectCount * 2
           }
+      where
+        pkgname = packageName pkg
+        desc = pkgDesc $ pkgLatestRevision pkg
 
     ------------------------------
     makeItemList :: [PackageName] -> IO [PackageItem]

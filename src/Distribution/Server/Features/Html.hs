@@ -72,7 +72,8 @@ import qualified Network.URI as URI
 import Text.XHtml.Strict
 import qualified Text.XHtml.Strict as XHtml
 import Text.XHtml.Table (simpleTable)
-import Distribution.PackageDescription (hasLibs)
+import Distribution.PackageDescription (GenericPackageDescription(packageDescription), PackageDescription(synopsis), hasLibs)
+import Distribution.Utils.ShortText (fromShortText)
 import Distribution.PackageDescription.Configuration (flattenPackageDescription)
 import qualified Distribution.Server.Pages.Recent as Pages
 import qualified Distribution.Server.Util.Paging as Paging
@@ -235,7 +236,7 @@ htmlFeature :: ServerEnv
 
 htmlFeature env@ServerEnv{..}
             user
-            core@CoreFeature{queryGetPackageIndex}
+            core@CoreFeature{queryLatestPackages}
             packages upload
             candidates versions
             revf@ReverseFeature{..}
@@ -363,8 +364,8 @@ htmlFeature env@ServerEnv{..}
 
     packageIndex :: IO Response
     packageIndex = do
-       index <- queryGetPackageIndex
-       let htmlIndex = toResponse $ Resource.XHtml $ Pages.packageIndex index
+       pkgs <- queryLatestPackages
+       let htmlIndex = toResponse $ Resource.XHtml $ Pages.packageIndex pkgs
        return htmlIndex
 
     packagesPage :: IO Response
@@ -433,7 +434,7 @@ mkHtmlCore :: ServerEnv
 mkHtmlCore ServerEnv{serverBaseURI, serverBlobStore}
            utilities@HtmlUtilities{..}
            UserFeature{queryUserNamesFor, checkAuthenticated, guardAuthorised_, adminGroup}
-           CoreFeature{coreResource}
+           CoreFeature{coreResource, queryLookupPackageNames}
            VersionsFeature{ versionsResource
                           , queryGetDeprecatedFor
                           , queryGetPreferredInfo
@@ -560,8 +561,20 @@ mkHtmlCore ServerEnv{serverBaseURI, serverBlobStore}
 
       let conf = Paging.createConf page pageSize recentPackages
       userIdToName <- queryUserNamesFor (Pages.recentUserIds conf recentPackages)
+      synopses <- querySynopses (map versionUploadId (Paging.paginate conf recentPackages))
+      let synopsisOf pkgid = Map.findWithDefault "" pkgid synopses
 
-      return . toResponse $ Pages.recentFeed conf userIdToName serverBaseURI now recentPackages
+      return . toResponse $ Pages.recentFeed conf userIdToName synopsisOf serverBaseURI now recentPackages
+
+    -- The synopses of the given package versions that exist, as of their
+    -- latest revision
+    querySynopses :: [PackageId] -> ServerPartE (Map.Map PackageId String)
+    querySynopses pkgids = do
+      pkgs <- queryLookupPackageNames (map packageName pkgids)
+      return $ Map.fromList
+        [ (packageId pkg, fromShortText (synopsis (packageDescription (pkgDesc (pkgLatestRevision pkg)))))
+        | pkg <- concat (Map.elems pkgs)
+        , packageId pkg `Set.member` Set.fromList pkgids ]
 
     serveRevisionPage :: DynamicPath -> ServerPartE Response
     serveRevisionPage _ = do
@@ -1175,9 +1188,7 @@ mkHtmlCandidates :: ServerEnv
                  -> Templates
                  -> HtmlCandidates
 mkHtmlCandidates ServerEnv{..} utilities@HtmlUtilities{..}
-                 CoreFeature{ coreResource = CoreResource{packageInPath}
-                            , queryGetPackageIndex
-                            }
+                 CoreFeature{ coreResource = CoreResource{packageInPath} }
                  VersionsFeature{ queryGetPreferredInfo }
                  UploadFeature{..}
                  DocumentationFeature{documentationResource, queryDocumentation,..}
@@ -1381,8 +1392,7 @@ mkHtmlCandidates ServerEnv{..} utilities@HtmlUtilities{..}
       uid <- guardAuthorisedAsMaintainer (packageName candidate)
 
       let pkgid = packageId candidate
-      packages <- queryGetPackageIndex
-      checkPublish uid packages candidate >>= \case
+      checkPublish uid candidate >>= \case
           Just err -> throwError err
           Nothing  -> do
               return $ toResponse $ Resource.XHtml $ hackagePage "Publishing candidates"
